@@ -87,3 +87,24 @@ import Testing
 
         """)
 }
+
+@Test func aReplyShowsWhatItAnswersAbove() throws {
+    func post(_ id: Int, _ handle: String, _ text: String, replyingTo: Int? = nil) -> String {
+        #"{"type":"status","id":"\#(id)","url":"https://x.com/\#(handle)/status/\#(id)","author":{"name":"\#(handle.capitalized)","screen_name":"\#(handle)"},"raw_text":{"text":"\#(text)","facets":[]},"media":{}}"#
+    }
+    let data = Data(#"""
+        {"code":200,"status":\#(post(3, "reeder", "My answer")),
+         "thread":[\#(post(1, "reeder", "Opening post")),\#(post(2, "other", "A question")),\#(post(3, "Reeder", "My answer")),\#(post(4, "reeder", "And more"))]}
+        """#.utf8)
+    let (article, _) = try Tweet.article(from: data)
+    #expect(article.title == "My answer")
+    #expect(article.html == """
+        <blockquote><p><a href="https://x.com/reeder/status/1">Reeder (@reeder)</a></p><p>Opening post</p>
+        </blockquote>
+        <blockquote><p><a href="https://x.com/other/status/2">Other (@other)</a></p><p>A question</p>
+        </blockquote>
+        <p>My answer</p>
+        <p>And more</p>
+
+        """)
+}

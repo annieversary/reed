@@ -37,12 +37,12 @@ public enum Tweet {
     static func article(from data: Data) throws -> (article: ExtractedArticle, url: URL) {
         let response = try JSONDecoder().decode(Response.self, from: data)
         guard let status = response.status, status.isPost, let url = URL(string: status.url ?? "") else { throw ReedError.emptyArticle }
-        let posts = (response.thread ?? []).filter(\.isPost)
-        let thread = posts.contains { $0.id == status.id } ? posts : [status]
+        let (context, thread) = Self.split(response.thread ?? [], at: status)
         var page = Page()
         if let article = status.article {
             page.add(article)
         } else {
+            for post in context { page.add(Quote(post)) }
             for post in thread { page.add(post) }
         }
         let first = thread[0]
@@ -54,6 +54,17 @@ public enum Tweet {
                                  excerpt: excerpt.count > 300 ? String(excerpt.prefix(299)) + "…" : excerpt,
                                  html: page.html, wordCount: page.words, images: page.images,
                                  page: PageLinks(title: title, links: [])), url)
+    }
+
+    /// The posts a reply answers, by others, and the run of posts by its own author that it's part of. A reply's
+    /// thread starts at the top of the conversation and ends where its author's own posts do.
+    static func split(_ thread: [Post], at status: Post) -> (context: [Post], own: [Post]) {
+        let posts = thread.filter(\.isPost)
+        guard let index = posts.firstIndex(where: { $0.id == status.id }) else { return ([], [status]) }
+        let author = status.author?.screen_name.lowercased()
+        var start = index
+        while start > 0, posts[start - 1].author?.screen_name.lowercased() == author { start -= 1 }
+        return (Array(posts[..<start]), Array(posts[start...]))
     }
 
     /// The post's first line, cut at a word near 80 characters.
@@ -128,6 +139,15 @@ public enum Tweet {
         let raw_text: RawText?
         let media: Media?
         let message: String?
+
+        init(_ post: Post) {
+            type = post.type
+            url = post.url
+            author = post.author
+            raw_text = post.raw_text
+            media = post.media
+            message = nil
+        }
     }
 
     struct Post: Decodable {
