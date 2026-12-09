@@ -1,0 +1,56 @@
+{
+  "code": 200,
+  "status": {
+    "type": "status",
+    "id": "1002",
+    "url": "https://x.com/Reeder/status/1002",
+    "created_timestamp": 1700000100,
+    "author": { "name": "Ree Der", "screen_name": "Reeder" },
+    "raw_text": { "text": "And the second.", "display_text_range": [0, 15], "facets": [] },
+    "media": {}
+  },
+  "thread": [
+    {
+      "type": "status",
+      "id": "1001",
+      "url": "https://x.com/Reeder/status/1001",
+      "created_timestamp": 1700000000,
+      "author": { "name": "Ree Der", "screen_name": "Reeder" },
+      "raw_text": {
+        "text": "🚀 Big news & more today\n\nRead it at https://t.co/abc with @friend #reading https://t.co/pic",
+        "display_text_range": [0, 75],
+        "facets": [
+          { "type": "bold", "indices": [2, 10] },
+          { "type": "url", "indices": [36, 52], "original": "https://t.co/abc", "replacement": "https://example.com/post", "display": "example.com/post" },
+          { "type": "mention", "indices": [58, 65], "original": "friend" },
+          { "type": "hashtag", "indices": [66, 74], "original": "reading" },
+          { "type": "media", "indices": [75, 91], "original": "https://t.co/pic", "replacement": "https://x.com/Reeder/status/1001/photo/1" }
+        ]
+      },
+      "media": {
+        "photos": [{ "type": "photo", "id": "77", "url": "https://pbs.twimg.com/media/abc.jpg?name=orig", "width": 4096, "height": 2304, "altText": "A rocket" }]
+      }
+    },
+    {
+      "type": "status",
+      "id": "1002",
+      "url": "https://x.com/Reeder/status/1002",
+      "created_timestamp": 1700000100,
+      "author": { "name": "Ree Der", "screen_name": "Reeder" },
+      "raw_text": { "text": "And the second.", "display_text_range": [0, 15], "facets": [] },
+      "media": {
+        "videos": [{ "id": "88", "type": "video", "url": "https://video.twimg.com/88.mp4", "thumbnail_url": "https://pbs.twimg.com/thumb/88.jpg", "duration": 75.4, "width": 1280, "height": 720 }]
+      },
+      "quote": {
+        "type": "status",
+        "url": "https://x.com/other/status/900",
+        "author": { "name": "Other", "screen_name": "other" },
+        "raw_text": { "text": "Quoted words", "display_text_range": [0, 12], "facets": [] },
+        "media": {}
+      },
+      "poll": { "total_votes": 3, "choices": [{ "label": "Yes", "count": 2, "percentage": 66.7 }, { "label": "No", "count": 1, "percentage": 33.3 }] },
+      "community_note": { "text": "Context here", "facets": [] }
+    },
+    { "type": "tombstone", "provider": "twitter", "reason": "deleted", "message": "This post was deleted" }
+  ]
+}

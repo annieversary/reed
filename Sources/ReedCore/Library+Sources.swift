@@ -128,7 +128,7 @@ extension Library {
 
     /// Looks once for the feeds of the site `article` came from, so they can be offered while reading it.
     public func lookForSiteFeeds(of article: Article) {
-        guard let url = article.sourceURL, YouTube.videoID(in: url) == nil else { return }
+        guard let url = article.sourceURL, YouTube.videoID(in: url) == nil, Tweet.statusID(in: url) == nil else { return }
         let site = article.domain
         guard siteFeeds[site] == nil, savedFeed(forSite: site) == nil, lookingForSiteFeeds.insert(site).inserted else { return }
         Task {

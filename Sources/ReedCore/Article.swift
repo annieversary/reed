@@ -257,8 +257,10 @@ public enum ArticleURL {
             components.port = nil
         }
         guard let url = components.url else { throw ReedError.invalidURL }
-        // A video's many links all save as the one.
-        return YouTube.videoID(in: url).map { YouTube.watchURL($0) } ?? url
+        // A video's or a post's many links all save as the one.
+        if let video = YouTube.videoID(in: url) { return YouTube.watchURL(video) }
+        if let post = Tweet.statusID(in: url) { return Tweet.statusURL(post, in: url) }
+        return url
     }
 
     /// `url` without the parameters that only track where it was shared or clicked from, to pass on.

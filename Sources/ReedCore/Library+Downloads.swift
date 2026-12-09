@@ -152,6 +152,14 @@ extension Library {
         return extracted
     }
 
+    /// The post and its author's thread, or nil to read X's own page instead when FxTwitter can't give them.
+    private func thread(of post: String, report: (String) -> Void) async throws -> (ExtractedArticle, URL)? {
+        report("Fetching the post…")
+        do { return try await Tweet.thread(of: post, using: downloader) }
+        catch is CancellationError { throw CancellationError() }
+        catch { return nil }
+    }
+
     func readPDF(_ data: Data, url: URL) async throws -> (ExtractedArticle, [String: Data]) {
         guard #available(macOS 26, iOS 26, *) else { throw ReedError.pdfNeedsNewerSystem }
         return try await PDFArticle.extract(data, url: url)
@@ -181,6 +189,8 @@ extension Library {
                 report("Fetching the transcript…")
                 extracted = try await YouTube.transcript(of: video, using: downloader)
                 pageURL = YouTube.watchURL(video)
+            } else if let source, let post = Tweet.statusID(in: source), let thread = try await thread(of: post, report: { report($0) }) {
+                (extracted, pageURL) = thread
             } else if let source {
                 report("Fetching \(article.domain)…")
                 switch try await downloader.document(at: source) {
