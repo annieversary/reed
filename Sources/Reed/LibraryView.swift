@@ -250,7 +250,7 @@ struct LibraryView: View {
         } content: {
             Group {
                 if case .discover(let origin) = selection {
-                    SourceListView(library: library, origin: origin) { selectedID = $0.id }
+                    SourceListView(library: library, origin: origin) { selectedID = $0?.id }
                         .id(origin)
                 } else if case .books(let filter) = selection {
                     BookShelfView(library: library, filter: filter, selection: $selectedBookID) { bookToDelete = $0 }
@@ -312,6 +312,10 @@ struct LibraryView: View {
             } else if !columnsStack {
                 selection = .collection(.all)
             }
+        }
+        // Back at the sidebar nothing is open; a selection left behind would push its article again.
+        .onChange(of: selection) { _, item in
+            if columnsStack, item == nil { selectedID = nil }
         }
         .onChange(of: selectedID) { _, id in
             if let id, library.articles.contains(where: { $0.id == id }) { lastOpenedID = id.uuidString }

@@ -41,7 +41,8 @@ enum Discover: Hashable {
 struct SourceListView: View {
     let library: Library
     let origin: Discover
-    let open: (Article) -> Void
+    /// Called with nil once nothing is open, as when going back from the article.
+    let open: (Article?) -> Void
     @State private var openedID: String?
     @State private var failure: String?
     @State private var loading = false
@@ -305,6 +306,7 @@ struct SourceListView: View {
 
     private func choose(_ id: String?) {
         openedID = id
+        guard id != nil else { return open(nil) }
         guard let item = items?.first(where: { $0.id == id }), let article = library.readable(at: item.url, discussion: item.discussionURL) else { return }
         open(article)
     }
@@ -315,7 +317,7 @@ struct SourceListView: View {
         undo.offer("Removed “\(article.title)”") { library.undo(removal) }
     }
 
-        @discardableResult private func save(_ item: SourceItem) -> Article? {
+    @discardableResult private func save(_ item: SourceItem) -> Article? {
         do { return try library.add(item.url.absoluteString, discussion: item.discussionURL) }
         catch { library.errorMessage = error.localizedDescription; return nil }
     }
