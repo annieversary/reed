@@ -39,16 +39,14 @@ extension Library {
 
     /// The notes written on `readable`, those on its sentences placed beside them as `speech` gives them.
     public func notes(for readable: any Readable, speech: Speech) -> ReadableNotes {
-        var notes = storedNotes(for: readable)
-        notes.sentences = ArticleNotes.placed(notes.sentences, in: speech.passages, sentences: speech.sentences)
-        return notes
+        storedNotes(for: readable, speech: speech) ?? ReadableNotes()
     }
 
     /// Replaces the note beside a sentence; empty text removes it.
     public func setNote(_ text: String, at passage: Int, sentence: Int, for readable: any Readable) {
         guard let speech = knownSpeech(for: readable), speech.passages.indices.contains(passage),
-              speech.sentences[passage].indices.contains(sentence) else { return }
-        var notes = self.notes(for: readable, speech: speech)
+              speech.sentences[passage].indices.contains(sentence),
+              var notes = storedNotes(for: readable, speech: speech) else { return }
         notes.sentences.removeAll { $0.passage == passage && $0.sentence == sentence }
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
         if !text.isEmpty {
@@ -61,7 +59,7 @@ extension Library {
 
     /// Replaces the note on a picture, by its file; empty text removes it.
     public func setPictureNote(_ text: String, source: String, alt: String, for readable: any Readable) {
-        var notes = storedNotes(for: readable)
+        guard var notes = storedNotes(for: readable) else { return }
         notes.pictures.removeAll { $0.source == source }
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
         if !text.isEmpty { notes.pictures.append(PictureNote(source: source, alt: alt, text: text)) }
@@ -70,7 +68,7 @@ extension Library {
 
     /// Replaces the note on the whole of `readable`; empty text removes it.
     public func setOverallNote(_ text: String, for readable: any Readable) {
-        var notes = storedNotes(for: readable)
+        guard var notes = storedNotes(for: readable) else { return }
         notes.overall = text.trimmingCharacters(in: .whitespacesAndNewlines)
         store(notes, for: readable)
     }
@@ -88,8 +86,20 @@ extension Library {
         } catch { errorMessage = error.localizedDescription }
     }
 
-    func storedNotes(for readable: any Readable) -> ReadableNotes {
-        guard let data = try? Data(contentsOf: storage.notesURL(readable.location)) else { return ReadableNotes() }
-        return (try? JSONDecoder().decode(ReadableNotes.self, from: data)) ?? ReadableNotes()
+    /// Only a missing file starts a new set of notes. Leave an unreadable file untouched on every edit.
+    private func storedNotes(for readable: any Readable, speech: Speech? = nil) -> ReadableNotes? {
+        do {
+            let data = try Data(contentsOf: storage.notesURL(readable.location))
+            var notes = try JSONDecoder().decode(ReadableNotes.self, from: data)
+            if let speech {
+                notes.sentences = ArticleNotes.placed(notes.sentences, in: speech.passages, sentences: speech.sentences)
+            }
+            return notes
+        } catch CocoaError.fileReadNoSuchFile {
+            return ReadableNotes()
+        } catch {
+            errorMessage = "Couldn't read the notes for “\(readable.title)”. Changes can't be saved until the notes are readable again."
+            return nil
+        }
     }
 }

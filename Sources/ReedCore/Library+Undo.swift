@@ -10,6 +10,7 @@ public struct PendingDelete {
 
 /// An article taken out of the library but kept cached, to put back where it was.
 public struct Removal {
+    let token = UUID()
     let article: Article
     let membership: Membership
     let index: Int
@@ -43,6 +44,8 @@ extension Library {
         article.membership = pending.membership
         articles.insert(article, at: min(pending.index, articles.count))
         save()
+        // A download that finished during the undo offer skipped indexing the discarded article.
+        reindex(article)
         resumeDownloads()
     }
 
@@ -54,10 +57,17 @@ extension Library {
         if article.state != .downloading { erase(article) }
     }
 
+    /// Allows the next cache refresh to drop the article if it is no longer wanted.
+    public func commit(_ removal: Removal) {
+        let id = removal.article.id
+        if pendingRemovals[id] == removal.token { pendingRemovals[id] = nil }
+    }
+
     /// Puts a removed article back in the library, and in its series, where it was.
     public func undo(_ removal: Removal) {
         let article = removal.article
-        guard article.membership == .cached else { return }
+        guard pendingRemovals[article.id] == removal.token, article.membership == .cached else { return }
+        pendingRemovals[article.id] = nil
         place(article, as: removal.membership)
         articles.removeAll { $0.id == article.id }
         articles.insert(article, at: min(removal.index, articles.count))

@@ -23,15 +23,20 @@ extension Library {
     }
 
     public func resumeDownloads() {
-        guard worker == nil else { return }
+        if let worker {
+            if worker.isCancelled { restartAfterCancellation = true }
+            return
+        }
         retryWake?.cancel()
         retryWake = nil
         worker = Task { [weak self] in
             guard let self else { return }
             defer {
                 self.worker = nil; self.saving = nil; self.imageActivity = nil
-                // Paused, so nothing's started again until it's resumed.
-                if !Task.isCancelled { self.wakeForRetry() }
+                if self.restartAfterCancellation {
+                    self.restartAfterCancellation = false
+                    self.resumeDownloads()
+                } else if !Task.isCancelled { self.wakeForRetry() }
             }
             while !Task.isCancelled {
                 let now = Date.now
@@ -98,6 +103,7 @@ extension Library {
 
     /// Stops saving, putting back in the queue what was being saved, to carry on with `resumeDownloads()`.
     public func pauseDownloads() {
+        restartAfterCancellation = false
         worker?.cancel()
         retryWake?.cancel()
         retryWake = nil

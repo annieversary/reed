@@ -60,11 +60,13 @@ public enum Tweet {
     /// thread starts at the top of the conversation and ends where its author's own posts do.
     static func split(_ thread: [Post], at status: Post) -> (context: [Post], own: [Post]) {
         let posts = thread.filter(\.isPost)
-        guard let index = posts.firstIndex(where: { $0.id == status.id }) else { return ([], [status]) }
-        let author = status.author?.screen_name.lowercased()
+        guard let id = status.id, let index = posts.firstIndex(where: { $0.id == id }) else { return ([], [status]) }
+        guard let author = status.author?.screen_name.lowercased(), !author.isEmpty,
+              posts[index].author?.screen_name.lowercased() == author else { return (Array(posts[..<index]), [status]) }
         var start = index
         while start > 0, posts[start - 1].author?.screen_name.lowercased() == author { start -= 1 }
-        return (Array(posts[..<start]), Array(posts[start...]))
+        let own = posts[start...].prefix { $0.author?.screen_name.lowercased() == author }
+        return (Array(posts[..<start]), Array(own))
     }
 
     /// The post's first line, cut at a word near 80 characters.
@@ -415,7 +417,7 @@ public enum Tweet {
 
         private static func visible(_ text: RawText, count: Int) -> Range<Int> {
             guard let range = text.display_text_range, range.count == 2, range[0] <= range[1] else { return 0..<count }
-            return min(range[0], count)..<min(range[1], count)
+            return (range[0]..<range[1]).clamped(to: 0..<count)
         }
 
         private static func link(_ facet: Facet, written: String) -> String {
@@ -444,8 +446,10 @@ public enum Tweet {
             let units = Array(block.text.utf16)
             var tags = Array(repeating: [String](), count: units.count)
             for style in block.inlineStyleRanges ?? [] {
-                guard let tag = ["Bold": "strong", "Italic": "em", "Strikethrough": "s"][style.style] else { continue }
-                for i in max(0, style.offset)..<min(units.count, style.offset + style.length) where !tags[i].contains(tag) { tags[i].append(tag) }
+                guard let tag = ["Bold": "strong", "Italic": "em", "Strikethrough": "s"][style.style],
+                      units.indices.contains(style.offset), style.length > 0 else { continue }
+                let end = style.offset + min(style.length, units.count - style.offset)
+                for i in style.offset..<end where !tags[i].contains(tag) { tags[i].append(tag) }
             }
             let spans = ((block.data?.urls ?? []).map { ($0, $0.text) } + (block.data?.mentions ?? []).map { ($0, "https://x.com/" + $0.text) })
                 .filter { $0.0.fromIndex < $0.0.toIndex }

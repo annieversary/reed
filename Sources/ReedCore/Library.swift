@@ -17,6 +17,8 @@ public final class Library {
     @ObservationIgnored var retiredVersions: Set<RetiredVersion> = []
     /// Articles deleted from the library whose delete can still be undone, so they aren't erased yet.
     @ObservationIgnored var pendingDeletes: Set<UUID> = []
+    /// The current undo offer for each removal from Discover. A later removal supersedes the earlier one.
+    @ObservationIgnored var pendingRemovals: [UUID: UUID] = [:]
     public var errorMessage: String?
     /// The article or book being saved to the library, and how far along it is. Caching ahead goes unreported.
     public internal(set) var saving: SaveProgress?
@@ -49,6 +51,8 @@ public final class Library {
     let renderer = PageRenderer()
     let searchIndex: SearchIndex
     var worker: Task<Void, Never>?
+    /// A resume requested while the cancelled worker is still putting its work back in the queue.
+    @ObservationIgnored var restartAfterCancellation = false
     /// Wakes the worker when the next save waiting to be retried is due.
     var retryWake: Task<Void, Never>?
     @ObservationIgnored var networkMonitor: NWPathMonitor?
@@ -153,13 +157,13 @@ public final class Library {
 
     /// The saved article for `url`, whether saved from that link or redirected to it.
     public func article(at url: URL) -> Article? {
-        let address = url.absoluteString
-        return articles.first { $0.isAt(address) }
+        let address = ArticleAddress(url)
+        return articles.first { address.matches($0) }
     }
 
     public func cachedArticle(at url: URL) -> Article? {
-        let address = url.absoluteString
-        return cached.first { $0.isAt(address) }
+        let address = ArticleAddress(url)
+        return cached.first { address.matches($0) }
     }
 
     /// The copy of `url` to read: the saved one, else the cached one, cached now if need be.
@@ -192,6 +196,7 @@ public final class Library {
     /// Moves a cached or discarded article into the library, without downloading it again.
     public func keep(_ article: Article, asFavorite favorite: Bool = false) {
         guard !article.membership.isSaved else { return }
+        pendingRemovals[article.id] = nil
         article.savedAt = .now
         if case .failed = article.saveState { article.saveState = .queued(failures: 0) }
         place(article, as: .saved(favorite: favorite))
@@ -202,12 +207,13 @@ public final class Library {
     }
 
     /// Takes the article out of the library but keeps its copy cached, so it stays readable while it is open
-    /// or still wanted in the cache.
+    /// or still wanted in the cache. Undo or commit the removal when the offer ends.
     @discardableResult public func removeFromLibrary(_ article: Article) -> Removal? {
         guard article.membership.isSaved, let index = articles.firstIndex(where: { $0.id == article.id }) else { return nil }
         let series = series(of: article)
         let removal = Removal(article: article, membership: article.membership, index: index,
                               series: series, part: series?.parts.firstIndex(of: article.id))
+        pendingRemovals[article.id] = removal.token
         place(article, as: .cached)
         save()
         removeFromSeries(article)
@@ -363,9 +369,27 @@ public final class Library {
     }
 }
 
-extension Article {
-    func isAt(_ address: String) -> Bool { originalURL == address || resolvedURL == address }
+/// X links can omit the author's handle. Keep the link for opening and sharing, but compare posts by ID.
+enum ArticleAddress: Hashable {
+    case link(String), post(String)
 
+    init(_ url: URL) {
+        self = Tweet.statusID(in: url).map(Self.post) ?? .link(url.absoluteString)
+    }
+
+    init(_ address: String) {
+        self = URL(string: address).map(Self.init) ?? .link(address)
+    }
+
+    func matches(_ article: Article) -> Bool {
+        switch self {
+        case .link(let address): article.originalURL == address || article.resolvedURL == address
+        case .post: ArticleAddress(article.originalURL) == self || article.resolvedURL.map(ArticleAddress.init) == self
+        }
+    }
+}
+
+extension Article {
     /// The addresses it's known by.
-    var addresses: [String] { [originalURL] + (resolvedURL.map { [$0] } ?? []) }
+    var addresses: [ArticleAddress] { [ArticleAddress(originalURL)] + (resolvedURL.map { [ArticleAddress($0)] } ?? []) }
 }

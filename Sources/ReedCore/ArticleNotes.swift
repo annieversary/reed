@@ -67,6 +67,9 @@ public struct ReadableNotes: Codable, Equatable, Sendable {
             return
         }
         let container = try decoder.container(keyedBy: CodingKeys.self)
+        guard !container.allKeys.isEmpty else {
+            throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "Unrecognized notes format"))
+        }
         self.init(overall: try container.decodeIfPresent(String.self, forKey: .overall) ?? "",
                   sentences: try container.decodeIfPresent([ArticleNote].self, forKey: .sentences) ?? [],
                   pictures: try container.decodeIfPresent([PictureNote].self, forKey: .pictures) ?? [])

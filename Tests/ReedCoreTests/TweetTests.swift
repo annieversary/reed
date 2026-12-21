@@ -108,3 +108,27 @@ import Testing
 
         """)
 }
+
+@Test func aThreadEndsWhenSomeoneElseReplies() throws {
+    let data = Data(#"""
+        {"status":{"id":"1","url":"https://x.com/alice/status/1","author":{"name":"Alice","screen_name":"alice"},"raw_text":{"text":"Hello"}},
+         "thread":[{"id":"1","author":{"name":"Alice","screen_name":"alice"},"raw_text":{"text":"Hello"}},
+                   {"id":"2","author":{"name":"Bob","screen_name":"bob"},"raw_text":{"text":"Hi Alice"}},
+                   {"id":"3","author":{"name":"Alice","screen_name":"alice"},"raw_text":{"text":"Hi Bob"}}]}
+        """#.utf8)
+    let article = try Tweet.article(from: data).article
+    #expect(article.html == "<p>Hello</p>\n")
+}
+
+@Test func postFormattingStaysWithinTheText() {
+    let text = Tweet.RawText(text: "Hello", display_text_range: [-1, 50], facets: nil)
+    #expect(Tweet.Text.plain(text) == "Hello")
+    #expect(Tweet.Text.html(text) == "<p>Hello</p>\n")
+    let block = Tweet.XArticle.Block(type: "unstyled", text: "Hello", data: nil, inlineStyleRanges: [
+        .init(offset: 10, length: 1, style: "Italic"),
+        .init(offset: -2, length: 1, style: "Italic"),
+        .init(offset: 2, length: -1, style: "Italic"),
+        .init(offset: 1, length: .max, style: "Bold")
+    ], entityRanges: nil)
+    #expect(Tweet.Text.html(of: block) == "H<strong>ello</strong>")
+}

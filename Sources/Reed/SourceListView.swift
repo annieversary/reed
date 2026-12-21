@@ -314,7 +314,7 @@ struct SourceListView: View {
     /// Takes the article out of the library, offering to put it back.
     private func remove(_ article: Article) {
         guard let removal = library.removeFromLibrary(article) else { return }
-        undo.offer("Removed “\(article.title)”") { library.undo(removal) }
+        undo.offer("Removed “\(article.title)”") { library.undo(removal) } commit: { library.commit(removal) }
     }
 
     @discardableResult private func save(_ item: SourceItem) -> Article? {

@@ -12,13 +12,13 @@ extension Library {
         var kept: [Article] = []
         let wanted = ExternalSource.allCases.flatMap { frontPages[$0]?.items ?? [] } + feedItems.prefix(Self.cachedFeedEntries)
         // Looked up by address once, rather than searching every article for each item.
-        func byAddress(_ articles: [Article]) -> [String: Article] {
+        func byAddress(_ articles: [Article]) -> [ArticleAddress: Article] {
             Dictionary(articles.flatMap { article in article.addresses.map { ($0, article) } }) { first, _ in first }
         }
         let saved = byAddress(articles), cachedByAddress = byAddress(cached)
-        var keptAddresses = Set<String>()
+        var keptAddresses = Set<ArticleAddress>()
         for item in wanted {
-            let address = item.url.absoluteString
+            let address = ArticleAddress(item.url)
             if let saved = saved[address] { note(item.discussionURL, of: saved); continue }
             guard !keptAddresses.contains(address) else { continue }
             if let existing = cachedByAddress[address] {
@@ -38,7 +38,7 @@ extension Library {
         }
         let keptIDs = Set(kept.map(\.id))
         for article in cached where !keptIDs.contains(article.id) {
-            if retained.contains(article.id) { kept.append(article) }
+            if retained.contains(article.id) || pendingRemovals[article.id] != nil { kept.append(article) }
             else if article.state == .downloading { article.membership = .discarded }
             else { erase(article) }
         }
@@ -263,10 +263,10 @@ extension Library {
     }
 
     nonisolated static func river(of feeds: [Feed]) -> [SourceItem] {
-        var seen = Set<URL>()
+        var seen = Set<ArticleAddress>()
         return feeds.flatMap(\.items)
             .sorted { ($0.postedAt ?? .distantPast) > ($1.postedAt ?? .distantPast) }
-            .filter { seen.insert($0.url).inserted }
+            .filter { seen.insert(ArticleAddress($0.url)).inserted }
             .prefix(300)
             .map { $0 }
     }

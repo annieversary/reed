@@ -228,7 +228,9 @@ struct ReaderView: View {
                 if article.isCached {
                     Button("Save to Library", systemImage: "tray.and.arrow.down") { library.keep(article) }
                 } else {
-                    Button("Remove from Library", systemImage: "tray.and.arrow.up") { library.removeFromLibrary(article) }
+                    Button("Remove from Library", systemImage: "tray.and.arrow.up") {
+                        if let removal = library.removeFromLibrary(article) { library.commit(removal) }
+                    }
                 }
                 Divider()
                 Button(article.isFavorite ? "Remove Favorite" : "Favorite", systemImage: article.isFavorite ? "star.slash" : "star") {
