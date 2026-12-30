@@ -103,7 +103,7 @@ struct NarrationBar: View {
         } else if narrator.isWaiting {
             HStack(spacing: 6) {
                 ProgressView().controlSize(.mini)
-                Text(narrator.isLoadingVoice ? "Getting the voice ready. The first time, this downloads about 120 MB." : "Preparing audio…")
+                Text(narrator.voiceLoadingMessage ?? "Preparing audio…").monospacedDigit()
             }
         } else {
             // The player's position isn't observed, so this redraws on a timer to keep the time left moving.

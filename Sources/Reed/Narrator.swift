@@ -29,7 +29,7 @@ final class Narrator {
     private(set) var scheduled = -1
     private(set) var playback = Playback.idle
     private(set) var synthesis = Synthesis.stopped(finishing: nil)
-    private(set) var isLoadingVoice = false
+    private(set) var voiceLoadingMessage: String?
 
     enum Playback: Equatable {
         /// Nothing is being read.
@@ -827,18 +827,46 @@ final class Narrator {
         return try await kokoro.synthesizeFromPhonemesDetailed(phonemes, voice: voice, speed: speed).samples
     }
 
-    /// The model downloads (about 120 MB) the first time, then loads from disk.
+    private typealias VoiceDownload = (step: String, percent: Int)
+
+    /// The manager's initialize() checks these same caches but doesn't expose download progress.
+    @concurrent private static func ensureVoiceModels(_ updates: AsyncStream<VoiceDownload>.Continuation) async throws {
+        defer { updates.finish() }
+        func report(_ step: String) -> ProgressHandler {
+            { progress in
+                // A cache hit can report a completed download with zero files.
+                guard case .downloading(_, let total) = progress.phase, total > 0 else { return }
+                // FluidAudio reserves the second half of each repository's progress for compilation.
+                let fraction = min(1, max(0, progress.fractionCompleted * 2))
+                updates.yield((step, Int(fraction * 100)))
+            }
+        }
+        try await KokoroAneResourceDownloader.ensureModels(progressHandler: report("Downloading voice model…"))
+        try await KokoroAneResourceDownloader.ensureG2PAssets(progressHandler: report("Downloading pronunciations…"))
+    }
+
     private func loadKokoro() async throws -> KokoroAneManager {
         if let kokoro { return kokoro }
-        let loading = loadingKokoro ?? Task {
+        if let loadingKokoro { return try await loadingKokoro.value }
+        let loading = Task {
+            voiceLoadingMessage = "Loading voice…"
+            defer { voiceLoadingMessage = nil }
+            let (downloads, updates) = AsyncStream<VoiceDownload>.makeStream(bufferingPolicy: .bufferingNewest(1))
+            async let assets: Void = Self.ensureVoiceModels(updates)
+            var last: VoiceDownload?
+            for await download in downloads {
+                if let last, last.step == download.step, last.percent >= download.percent { continue }
+                last = download
+                voiceLoadingMessage = "\(download.step) \(download.percent)%"
+            }
+            try await assets
+            voiceLoadingMessage = "Loading voice…"
             let manager = KokoroAneManager(computeUnits: Self.computeUnits)
             try await manager.initialize()
             await manager.setEnglishCustomLexicon(ArticleSpeech.pronunciations)
             return manager
         }
         loadingKokoro = loading
-        isLoadingVoice = true
-        defer { isLoadingVoice = false }
         do {
             let manager = try await loading.value
             kokoro = manager

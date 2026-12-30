@@ -30,7 +30,7 @@ struct SettingsView: View {
                         Button("Stop Sample", systemImage: "stop.fill") { narrator.stopPreview() }
                         if !narrator.isPreviewPlaying {
                             ProgressView().controlSize(.small)
-                            Text(narrator.isLoadingVoice ? "Getting the voice ready…" : "Preparing sample…")
+                            Text(narrator.voiceLoadingMessage ?? "Preparing sample…").monospacedDigit()
                                 .font(.caption).foregroundStyle(.secondary)
                         }
                     }
@@ -41,7 +41,7 @@ struct SettingsView: View {
             } header: {
                 Text("Reading Aloud")
             } footer: {
-                Text("Each voice downloads the first time it reads.")
+                Text("The first time you listen, Reed downloads about 120 MB. Each additional voice needs a small one-time download.")
             }
             Section {
                 if SubstackAccount.shared.isSignedIn {
