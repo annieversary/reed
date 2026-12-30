@@ -78,10 +78,17 @@ window.reedNotes = (() => {
         if (x === y) return 0;
         return x.compareDocumentPosition(y) & (Node.DOCUMENT_POSITION_FOLLOWING | Node.DOCUMENT_POSITION_CONTAINED_BY) ? -1 : 1;
     };
-    // The picture saved under a file name, or failing that with the same alt text.
+    const pictureSource = img => img.dataset.reedPicture ?? img.getAttribute('src');
+    // Refreshed articles carry keys across versions. Older articles used positional
+    // file names, so check the alt text before trusting one that may have moved.
     const pictureSaved = (source, alt) => {
         const pictures = Array.from(document.body.querySelectorAll('img'));
-        return pictures.find(img => img.getAttribute('src') === source) ?? (alt ? pictures.find(img => img.alt === alt) : null) ?? null;
+        const exact = pictures.find(img => pictureSource(img) === source);
+        if (exact && (exact.dataset.reedPicture || exact.dataset.reedLegacy || !alt || exact.alt === alt)) return exact;
+        const legacy = pictures.filter(img => img.dataset.reedLegacy === source);
+        if (legacy.length === 1) return legacy[0];
+        const matches = alt ? pictures.filter(img => img.alt === alt) : [];
+        return matches.length === 1 ? matches[0] : null;
     };
     const refresh = () => {
         const noted = new Set(entries.filter(written).map(entry => entry.picture
@@ -107,7 +114,7 @@ window.reedNotes = (() => {
         }
         return entry;
     };
-    const pictureEntry = img => ({picture: img, source: img.getAttribute('src'), alt: img.alt});
+    const pictureEntry = img => ({picture: img, source: pictureSource(img), alt: img.alt});
 
     const overallNote = editable('reed-overall');
     overallNote.addEventListener('input', () => { overall = textOf(overallNote); saveOverall(); });

@@ -786,9 +786,16 @@ import Testing
     let url = try #require(library.contentURL(for: article))
     let html = try String(contentsOf: url, encoding: .utf8)
     #expect(html.contains("Hello there"))
-    #expect(html.contains(#"<span class="missing-image">[Saving image: a chart]</span>"#))
+    #expect(html.contains(#"<span class="missing-image">[Image unavailable: a chart]</span>"#))
     #expect(html.contains(#"<img src="image-1.png">"#))
     #expect(try Data(contentsOf: url.deletingLastPathComponent().appendingPathComponent("image-1.png")) == Data([1, 2]))
     #expect(article.title == "A story" && article.imageCount == 1 && article.missingImageCount == 1)
     #expect(article.state == .downloading)
+
+    // A previous release could mistake the preview for a completed download on an offline retry.
+    article.saveState = .saved
+    library.save()
+    let reopened = try Library(root: root)
+    let pending = try #require(reopened.articles.first)
+    #expect(pending.state == .queued && reopened.contentURL(for: pending) == url)
 }

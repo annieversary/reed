@@ -33,7 +33,7 @@ public struct ArticleNote: Codable, Equatable, Sendable {
 
 /// A note written about one picture in a saved article.
 public struct PictureNote: Codable, Equatable, Sendable {
-    /// The picture's file, as the saved page names it.
+    /// The picture's persistent key, originally its file name in the saved page.
     public var source: String
     /// Its alt text, to find it again should a fresh save name its file differently.
     public var alt: String
@@ -77,6 +77,35 @@ public struct ReadableNotes: Codable, Equatable, Sendable {
 }
 
 public enum ArticleNotes {
+    /// A refreshed article can reuse an image's file name for an entirely different picture.
+    /// Keep the key a note was written against only when the image bytes match. A new
+    /// picture gets its own key, so writing on it can't overwrite an older picture's note.
+    static func keepingPictureSources(in html: String, directory: URL, from previous: (html: String, directory: URL)) async -> String {
+        var sources: [Data: ArraySlice<String>] = [:]
+        var seen = Set<String>()
+        for match in previous.html.matches(of: ArticleHTML.imageTag()) {
+            let tag = String(match.output)
+            guard let name = ArticleHTML.savedImage(tag), seen.insert(name).inserted,
+                  let data = try? Data(contentsOf: previous.directory.appendingPathComponent(name), options: .alwaysMapped) else { continue }
+            let key = tag.firstMatch(of: #/\sdata-reed-picture="([^"]+)"/#).map { String($0.output.1) } ?? name
+            sources[data, default: []].append(key)
+        }
+        var assigned: [String: String] = [:]
+        func source(for name: String) -> String {
+            if let key = assigned[name] { return key }
+            let data = try? Data(contentsOf: directory.appendingPathComponent(name), options: .alwaysMapped)
+            // Distinct files containing identical bytes keep their keys in reading order.
+            let key = data.flatMap { sources[$0]?.popFirst() } ?? UUID().uuidString
+            assigned[name] = key
+            return key
+        }
+        return html.replacing(ArticleHTML.imageTag()) { match in
+            let tag = String(match.output)
+            guard let name = ArticleHTML.savedImage(tag) else { return tag }
+            return "<img data-reed-picture=\"\(ArticleHTML.escape(source(for: name)))\"" + tag.dropFirst(4)
+        }
+    }
+
     public static func anchor(for passage: String) -> String { String(passage.prefix(80)) }
 
     /// The passage nearest `index` that starts with `anchor`, or `index` within range if none does.

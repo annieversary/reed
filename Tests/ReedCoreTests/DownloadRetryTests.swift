@@ -53,6 +53,68 @@ import Testing
     await reopened.idle()
 }
 
+@MainActor @Test func interruptedPreviewStaysSearchableAndRetriesAfterGoingOffline() async throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let config = URLSessionConfiguration.ephemeral
+    config.protocolClasses = [PreviewServer.self]
+    let library = try Library(root: root, downloader: ArticleDownloader(session: URLSession(configuration: config)))
+    library.siteFeeds["preview.test"] = []
+    PreviewServer.phase.withLock { $0 = .stall }
+    let article = try library.add("https://preview.test/story")
+    let deadline = ContinuousClock.now + .seconds(5)
+    while PreviewServer.phase.withLock({ $0 }) != .fetchingImage && ContinuousClock.now < deadline {
+        try await Task.sleep(for: .milliseconds(10))
+    }
+    library.pauseDownloads()
+    await library.idle()
+    let preview = try #require(library.contentURL(for: article))
+    try #require(article.state == .queued && article.missingImageCount == 1)
+
+    PreviewServer.phase.withLock { $0 = .offline }
+    library.resumeDownloads()
+    await library.idle()
+    #expect(article.isWaitingToRetry && article.downloadedAt == nil)
+    #expect(library.contentURL(for: article) == preview)
+    #expect(try !String(contentsOf: preview, encoding: .utf8).contains("Saving image"))
+    let searchDeadline = ContinuousClock.now + .seconds(2)
+    while await library.search("Blueberry").isEmpty && ContinuousClock.now < searchDeadline { try await Task.sleep(for: .milliseconds(20)) }
+    #expect(await library.search("Blueberry").map(\.id) == [article.id])
+
+    PreviewServer.phase.withLock { $0 = .online }
+    library.retryWaiting()
+    await library.idle()
+    #expect(article.state == .ready && article.imageCount == 1 && article.downloadedAt != nil)
+    #expect(library.contentURL(for: article) != preview)
+}
+
+private final class PreviewServer: URLProtocol {
+    enum Phase { case stall, fetchingImage, offline, online }
+    static let phase = Mutex(Phase.stall)
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func stopLoading() {}
+    override func startLoading() {
+        let phase = Self.phase.withLock { $0 }
+        if phase == .offline {
+            client?.urlProtocol(self, didFailWithError: URLError(.notConnectedToInternet))
+            return
+        }
+        let image = request.url!.path == "/figure.png"
+        if image && phase == .stall {
+            Self.phase.withLock { $0 = .fetchingImage }
+            return
+        }
+        let html = "<html><body><article><p>" + String(repeating: "Blueberry tarts and apple pie. ", count: 60)
+            + "</p><img src='/figure.png' alt='pie'></article></body></html>"
+        let response = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil,
+                                       headerFields: ["Content-Type": image ? "image/png" : "text/html"])!
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: image ? Data([0x89, 0x50, 0x4e, 0x47]) : Data(html.utf8))
+        client?.urlProtocolDidFinishLoading(self)
+    }
+}
+
 private final class StubServer: URLProtocol {
     nonisolated(unsafe) static var respond: ((URLRequest) -> Result<Int, URLError>)?
 

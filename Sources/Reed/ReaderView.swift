@@ -55,8 +55,11 @@ struct ReaderView: View {
                 if let article, isSaving {
                     HStack(spacing: 8) {
                         ProgressView().controlSize(.small)
-                        Text(article.state == .queued ? "Waiting to save…" : library.imageActivity ?? "Saving…")
+                        Text(article.saveState.reason ?? (article.state == .queued ? "Waiting to save…" : library.imageActivity ?? "Saving…"))
                         Spacer()
+                        if article.isWaitingToRetry {
+                            Button("Retry") { library.retry(article) }.buttonStyle(.plain).foregroundStyle(ReedStyle.accent)
+                        }
                     }
                     .font(.caption).foregroundStyle(.secondary).padding(12)
                 } else if let article, article.state == .partial {

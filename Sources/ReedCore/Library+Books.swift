@@ -145,6 +145,8 @@ extension Library {
                 if let old = start.flatMap({ byStart[$0] }) ?? byIndex[index].flatMap({ $0.title == chapter.title ? $0 : nil }) ?? byTitle[chapter.title] {
                     new.isRead = old.isRead
                     new.progress = old.progress
+                    new.narrationPassage = old.narrationPassage
+                    new.narrationAnchor = old.narrationAnchor
                     moveReadingRecord(from: old.id, to: new.id)
                     moved[old.index] = index
                 }

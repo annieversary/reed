@@ -303,6 +303,9 @@ extension Library {
                 report(message, fraction: fraction)
             }
             body = await ImageDescriptions.applying(descriptions, to: body)
+            if let earlier, article.downloadedAt != nil, saved > 0 {
+                body = await ArticleNotes.keepingPictureSources(in: body, directory: directory, from: earlier)
+            }
             try await Self.write(Data(Self.document(extracted, pageURL: pageURL, body: body).utf8), to: directory.appendingPathComponent("index.html"))
             let version = UUID().uuidString
             try storage.commit(staging: directory, id: article.id, version: version)
@@ -327,12 +330,15 @@ extension Library {
             article.saveState = .queued(failures: failures)
             save()
         } catch {
-            // A failed refresh leaves the copy already saved readable.
-            if contentURL(for: article) != nil {
-                article.saveState = .saved
-                if article.membership.isSaved { errorMessage = error.localizedDescription }
-            } else if let wait = SaveRetry.wait(after: error, failures: &failures) {
+            // A preview is readable but its first download still needs to finish. Only a
+            // completed copy turns a transient failure into a failed refresh.
+            let readable = contentURL(for: article) != nil
+            if (!readable || article.downloadedAt == nil), let wait = SaveRetry.wait(after: error, failures: &failures) {
                 article.saveState = .waiting(until: .now + wait, failures: failures, reason: SaveRetry.message(for: error))
+            } else if readable {
+                article.saveState = .saved
+                if article.downloadedAt == nil { article.downloadedAt = .now }
+                if article.membership.isSaved { errorMessage = error.localizedDescription }
             } else {
                 article.saveState = .failed(reason: error.localizedDescription)
             }
@@ -503,7 +509,7 @@ extension Library {
             for image in extracted.images {
                 if let data = pictures[image.filename] { try await Self.write(data, to: directory.appendingPathComponent(image.filename)) }
             }
-            let body = await Self.replacing(pending, in: extracted.html, note: "Saving image")
+            let body = await Self.replacing(pending, in: extracted.html)
             try await Self.write(Data(Self.document(extracted, pageURL: pageURL, body: body).utf8), to: directory.appendingPathComponent("index.html"))
             try storage.commit(staging: directory, id: article.id, version: version)
         } catch {
@@ -514,7 +520,9 @@ extension Library {
         article.imageCount = extracted.images.count - pending.count
         article.missingImageCount = pending.count
         article.contentVersion = version
+        article.downloadedAt = nil
         try container.mainContext.save()
+        if article.membership.isSaved { reindex(article) }
     }
 
     func describe(_ article: Article, as extracted: ExtractedArticle, at pageURL: URL) {
@@ -637,10 +645,10 @@ extension Library {
 
     /// `html` with each of `images` replaced by a note, such as that it's unavailable, keeping its alt text, so the reader
     /// never makes a remote or broken image request.
-    nonisolated static func replacing(_ images: [ExtractedArticle.Image], in html: String, note: String = "Image unavailable") async -> String {
+    nonisolated static func replacing(_ images: [ExtractedArticle.Image], in html: String) async -> String {
         guard !images.isEmpty else { return html }
         let notes = Dictionary(images.map { image in
-            (image.filename, "<span class=\"missing-image\">[\(note)\(image.alt.isEmpty ? "" : ": " + ArticleHTML.escape(image.alt))]</span>")
+            (image.filename, "<span class=\"missing-image\">[Image unavailable\(image.alt.isEmpty ? "" : ": " + ArticleHTML.escape(image.alt))]</span>")
         }) { first, _ in first }
         let names = images.map { NSRegularExpression.escapedPattern(for: $0.filename) }.joined(separator: "|")
         guard let regex = try? NSRegularExpression(pattern: "<img\\b[^>]*\\bsrc=\"(" + names + ")\"[^>]*>") else { return html }

@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 public struct ArticleStorage: Sendable {
@@ -254,9 +255,12 @@ public enum ArticleHTML {
 public enum BookFiles {
     public static func chapter(_ index: Int) -> String { "\(index).html" }
 
-    /// A saved image's file name, from its path in the archive, as the extraction script names it.
+    /// Keep the name short and distinct even for paths differing only by case, punctuation or non-ASCII letters.
     public static func imageName(for path: String) -> String {
-        "book-" + String(path.map { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "." || $0 == "-") ? $0 : "_" })
+        let digest = SHA256.hash(data: Data(path.utf8)).map { String(format: "%02x", $0) }.joined()
+        let ext = (path as NSString).pathExtension.lowercased()
+        let suffix = ext.count <= 12 && !ext.isEmpty && ext.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber) } ? "." + ext : ""
+        return "book-" + digest + suffix
     }
 
     /// A card at the end of a chapter that opens the next one.

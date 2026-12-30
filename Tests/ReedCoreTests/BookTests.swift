@@ -39,6 +39,42 @@ private func fixture(_ name: String) throws -> URL {
     ])
 }
 
+@Test @MainActor func linksAcrossChaptersSharingAFileUseTheDestinationElement() async throws {
+    let html = """
+        <html xmlns="http://www.w3.org/1999/xhtml"><body>
+        <p id="one">Begin <a href="#foot">note</a></p>
+        <p id="two"><a href="story.xhtml#one">back</a><a href="#foot">here</a><a href="#caf%C3%A9">accent</a></p>
+        <p id="foot">Note body</p><p id="café">More</p></body></html>
+        """
+    let links = ["story.xhtml": 0, "story.xhtml#one": 0, "story.xhtml#two": 1, "story.xhtml#foot": 1, "story.xhtml#café": 1]
+    let extractor = ArticleExtractor()
+    let first = try await extractor.chapter(files: [(.init("story.xhtml", from: "one", to: "two"), html)], title: "One", index: 0, links: links)
+    let second = try await extractor.chapter(files: [(.init("story.xhtml", from: "two"), html)], title: "Two", index: 1, links: links)
+    #expect(first.html.contains("href=\"1.html#foot\""))
+    #expect(second.html.contains("href=\"0.html#one\""))
+    #expect(second.html.contains("href=\"#foot\""))
+    #expect(second.html.contains("href=\"#caf%C3%A9\""))
+}
+
+@Test @MainActor func bookImagesKeepDistinctArchivePathsAndShareRepeatedPictures() async throws {
+    let html = """
+        <html xmlns="http://www.w3.org/1999/xhtml"><body>
+        <p>See both charts.</p><img src="図一.png" alt="First"/><img src="図二.png" alt="Second"/><img src="図一.png"/>
+        <svg xmlns="http://www.w3.org/2000/svg"><image href="Plot.svg"/></svg>
+        </body></html>
+        """
+    let chapter = try await ArticleExtractor().chapter(files: [(.init("story.xhtml"), html)], title: "Charts", index: 0, links: [:])
+    let paths = ["図一.png", "図二.png", "Plot.svg"]
+    let names = paths.map(BookFiles.imageName)
+    #expect(chapter.images.map(\.url) == paths)
+    #expect(chapter.images.map(\.filename) == names)
+    #expect(Set(names).count == 3 && names[2].hasSuffix(".svg"))
+    #expect(chapter.html.components(separatedBy: "src=\"\(names[0])\"").count == 3)
+    #expect(chapter.html.contains("src=\"\(names[1])\""))
+    #expect(chapter.html.contains("href=\"\(names[2])\""))
+    #expect(!chapter.html.contains("book-image-"))
+}
+
 @Test func epub2BooksUseTheirNCX() throws {
     let book = try EPUB(data: Data(contentsOf: fixture("book-epub2")))
     #expect(book.title == "An Old Book" && book.author == "B. Writer" && book.cover == "OEBPS/cover.png")
@@ -76,7 +112,8 @@ private func fixture(_ name: String) throws -> URL {
     #expect(one.contains("The Mill on the River"))
     #expect(one.components(separatedBy: "Chapter One").count == 3, "the title and header once each, not the heading too")
     #expect(one.contains("href=\"1.html#end\"") && one.contains("href=\"#willows\""))
-    #expect(one.contains("src=\"book-OEBPS_Images_plate.png\"") && one.contains("https://example.com/mill"))
+    let plate = BookFiles.imageName(for: "OEBPS/Images/plate.png")
+    #expect(one.contains("src=\"\(plate)\"") && one.contains("https://example.com/mill"))
     #expect(one.contains("class=\"next-chapter\" href=\"1.html\""))
     let two = try String(contentsOf: try #require(library.contentURL(for: chapters[1])), encoding: .utf8)
     #expect(!two.contains("next-chapter\""))
@@ -86,7 +123,7 @@ private func fixture(_ name: String) throws -> URL {
     #expect(!speech.passages.contains { $0.contains("NEXT CHAPTER") })
     library.setNote("A good mill", at: 1, sentence: 0, for: chapters[0])
     library.setOverallNote("Slow going", for: chapters[0])
-    library.setPictureNote("Lovely plate", source: "book-OEBPS_Images_plate.png", alt: "", for: chapters[0])
+    library.setPictureNote("Lovely plate", source: plate, alt: "", for: chapters[0])
     let written = library.notes(for: chapters[0], speech: speech)
     #expect(written.sentences.map(\.text) == ["A good mill"] && written.overall == "Slow going")
     #expect(written.pictures.map(\.text) == ["Lovely plate"])
@@ -140,6 +177,8 @@ private func fixture(_ name: String) throws -> URL {
     chapters[1].index = 7
     chapters[1].title = "Renamed"
     chapters[1].progress = 0.4
+    chapters[1].narrationPassage = 1
+    chapters[1].narrationAnchor = "The river"
     book.currentChapter = 7
     // Saved before chapters knew their start, so it's found by its place and title.
     chapters[0].start = nil
@@ -152,4 +191,6 @@ private func fixture(_ name: String) throws -> URL {
     #expect(converted.map(\.title) == ["Chapter One: The Mill", "Chapter Two"])
     #expect(converted.map(\.isRead) == [true, false] && converted.map(\.progress) == [0, 0.4])
     #expect(book.currentChapter == 1)
+    #expect(converted[1].narrationPassage == 1 && converted[1].narrationAnchor == "The river")
+    #expect(converted[0].narrationPassage == nil && converted[0].narrationAnchor == nil)
 }

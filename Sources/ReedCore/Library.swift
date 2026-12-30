@@ -94,6 +94,8 @@ public final class Library {
             // Opening Reed is as good a time as any to try again.
             case .downloading(let failures), .waiting(_, let failures, _): article.saveState = .queued(failures: failures)
             case .saved where contentURL(for: article) == nil: article.saveState = .failed(reason: ReedError.damagedArticle.localizedDescription)
+            // Older versions could mark an interrupted preview as saved when resuming offline.
+            case .saved where article.downloadedAt == nil && article.missingImageCount > 0: article.saveState = .queued(failures: 0)
             default: break
             }
         }

@@ -31,7 +31,7 @@ public struct ExtractedArticle: Codable, Sendable {
     public let excerpt: String
     public internal(set) var html: String
     public let wordCount: Int
-    public let images: [Image]
+    public internal(set) var images: [Image]
     public let page: PageLinks
 }
 
@@ -92,6 +92,15 @@ public final class ArticleExtractor {
             let sourceURL = "epub:///" + (first.part.path.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? first.part.path)
             let json = try await evaluate(script, arguments: ["html": "", "sourceURL": sourceURL, "resources": [String: String](), "chapter": chapter], in: view)
             var article = try JSONDecoder().decode(ExtractedArticle.self, from: Data(json.utf8))
+            if !article.images.isEmpty {
+                let names = article.images.map { BookFiles.imageName(for: $0.url) }
+                let reference = #/(<(?:img|image)\b(?:"[^"]*"|[^">])*?\s(?:src|href)=")book-image-(\d+)"/#
+                article.html = article.html.replacing(reference) { match in
+                    guard let index = Int(match.output.2), names.indices.contains(index) else { return String(match.output.0) }
+                    return match.output.1 + names[index] + "\""
+                }
+                article.images = zip(article.images, names).map { .init(url: $0.url, filename: $1, alt: $0.alt) }
+            }
             if article.html.contains("<math") { article.html = await wordFormulas(in: article.html, view: view) }
             return article
         }

@@ -112,6 +112,13 @@ for (const node of output.querySelectorAll("svg use, svg image")) {
     if (node.localName === "use" && !href?.startsWith("#")) node.remove();
 }
 const seen = new Map();
+// Older book notes refer to the file names used before each archive path got a distinct name.
+if (book) {
+    for (const img of output.querySelectorAll("img[src]")) {
+        const image = images[Number(img.getAttribute("src").slice("book-image-".length))];
+        if (image) img.dataset.reedLegacy = "book-" + image.url.replace(/[^A-Za-z0-9.-]/g, "_");
+    }
+}
 for (const img of book ? [] : output.querySelectorAll("img, svg image")) {
     const attribute = img.localName === "img" ? "src" : "href";
     let url;
@@ -201,9 +208,12 @@ function bookURL(path) {
 
 // The path within the book that an absolute book URL points to.
 function bookPath(url) {
-    // A malformed escape is left as written, rather than failing the whole book.
-    const decode = part => { try { return decodeURIComponent(part); } catch { return part; } };
-    return url.pathname.slice(1).split("/").map(decode).join("/");
+    return url.pathname.slice(1).split("/").map(decodeBookPart).join("/");
+}
+
+// A malformed escape is left as written, rather than failing the whole book.
+function decodeBookPart(part) {
+    try { return decodeURIComponent(part); } catch { return part; }
 }
 
 // The chapter as Readability would give an article. Images are named after their place in the book, so a version's
@@ -213,14 +223,18 @@ function chapterContent(doc, book, images) {
     for (const img of doc.querySelectorAll("img[alt]")) {
         if (/^\p{L}$/u.test(img.getAttribute("alt"))) img.replaceWith(img.getAttribute("alt"));
     }
+    const pictures = new Map();
     for (const img of doc.querySelectorAll("img, image")) {
         const attribute = img.localName === "img" ? "src" : "href";
         let url;
         try { url = new URL(img.getAttribute(attribute)); } catch { img.remove(); continue; }
         if (url.protocol !== "epub:") { img.remove(); continue; }
         const path = bookPath(url);
-        const filename = bookImageName(path);
-        if (!images.some(image => image.filename === filename)) {
+        let filename = pictures.get(path);
+        if (!filename) {
+            // A temporary reference within this chapter. Swift names files for the whole book, including its cover.
+            filename = "book-image-" + images.length;
+            pictures.set(path, filename);
             images.push({ url: path, filename, alt: img.getAttribute("alt") || img.getAttribute("aria-label") || "" });
         }
         img.setAttribute(attribute, filename);
@@ -229,7 +243,10 @@ function chapterContent(doc, book, images) {
         let url;
         try { url = new URL(link.getAttribute("href")); } catch { link.removeAttribute("href"); continue; }
         if (["https:", "http:"].includes(url.protocol)) continue;
-        const target = url.protocol === "epub:" ? book.links[bookPath(url)] : undefined;
+        if (url.protocol !== "epub:") { link.removeAttribute("href"); continue; }
+        const path = bookPath(url);
+        // One XHTML file may have been split into several saved chapters.
+        const target = book.links[path + decodeBookPart(url.hash)] ?? book.links[path];
         if (target === undefined) link.removeAttribute("href");
         else if (target === book.index) {
             if (url.hash) link.setAttribute("href", url.hash); else link.removeAttribute("href");
@@ -265,11 +282,6 @@ function chapterContent(doc, book, images) {
     }
     const textContent = doc.body.textContent;
     return { title: title || "Chapter " + (book.index + 1), byline: null, content: doc.body.innerHTML, textContent };
-}
-
-// A name for an image file in a saved book, from its path in the archive.
-function bookImageName(path) {
-    return "book-" + path.replace(/[^A-Za-z0-9.-]/g, "_");
 }
 
 // The sharpest picture in a srcset that isn't needlessly large: the widest up to 1600 pixels, or densest up to 2x,

@@ -27,6 +27,68 @@ import WebKit
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) { finish(.failure(error)) }
 }
 
+@MainActor private func notedPicture(in body: String, source: String, alt: String) async throws -> String? {
+    let page = try await LoadedPage(html: "<html><head></head><body><main><p>Title</p>\(body)</main></body></html>")
+    let script = try BundledResource.text("ReaderNotes", extension: "js")
+    let found = try await page.view.callAsyncJavaScript(script + """
+
+        window.reedNarration = {elements: [document.querySelector('p')]};
+        reedNotes.setNotes({sentences: [], pictures: [{source, alt, text: 'On the original'}]});
+        reedNotes.setOpen(true);
+        const picture = document.querySelector('.reed-entry img');
+        if (!picture) return null;
+        // Editing a moved note must update its original record.
+        let edited;
+        window.webkit = {messageHandlers: {noteChanged: {postMessage: message => edited = message}}};
+        const note = document.querySelector('.reed-entry div');
+        note.textContent = 'Edited';
+        note.dispatchEvent(new Event('input'));
+        reedNotes.flush();
+        if (edited?.source !== source || edited.text !== 'Edited') throw Error('Edit changed picture key');
+        return picture.getAttribute('src');
+        """, arguments: ["source": source, "alt": alt], contentWorld: .page)
+    return found as? String
+}
+
+@Test @MainActor func pictureNotesCheckAltTextWhenOldFileNamesAreReused() async throws {
+    let body = #"<img src="image-0" alt="New photo"><img src="image-1" alt="Original photo">"#
+    #expect(try await notedPicture(in: body, source: "image-0", alt: "Original photo") == "image-1")
+    #expect(try await notedPicture(in: body, source: "image-0", alt: "Removed photo") == nil)
+    let ambiguous = body + #"<img src="image-2" alt="Original photo">"#
+    #expect(try await notedPicture(in: ambiguous, source: "image-0", alt: "Original photo") == nil)
+}
+
+@Test @MainActor func pictureNotesFollowTheSameBytesThroughRepeatedRefreshesWithoutAltText() async throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    func version(_ index: Int, _ contents: [UInt8]) throws -> (html: String, directory: URL) {
+        let folder = root.appendingPathComponent(String(index))
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        var html = ""
+        for (i, byte) in contents.enumerated() {
+            try Data([byte]).write(to: folder.appendingPathComponent("image-\(i)"))
+            html += "<img src=\"image-\(i)\">"
+        }
+        return (html, folder)
+    }
+    let initial = try version(0, [1])
+    var next = try version(1, [2, 1])
+    next.html = await ArticleNotes.keepingPictureSources(in: next.html, directory: next.directory, from: initial)
+    #expect(try await notedPicture(in: next.html, source: "image-0", alt: "") == "image-1")
+    let inserted = try #require(next.html.firstMatch(of: #/data-reed-picture="([^"]+)"/#).map { String($0.output.1) })
+    #expect(inserted != "image-0")
+    let last = try version(2, [3, 2, 1])
+    let body = await ArticleNotes.keepingPictureSources(in: last.html, directory: last.directory, from: next)
+    #expect(try await notedPicture(in: body, source: "image-0", alt: "") == "image-2")
+    #expect(try await notedPicture(in: body, source: inserted, alt: "") == "image-1")
+}
+
+@Test @MainActor func oldPictureNotesStillFindReconvertedBookImages() async throws {
+    let html = #"<html xmlns="http://www.w3.org/1999/xhtml"><body><img src="../Images/plate.png"/></body></html>"#
+    let chapter = try await ArticleExtractor().chapter(files: [(.init("Text/one.xhtml"), html)], title: "One", index: 0, links: [:])
+    #expect(try await notedPicture(in: chapter.html, source: "book-Images_plate.png", alt: "") == BookFiles.imageName(for: "Images/plate.png"))
+}
+
 @Test @MainActor func narrationFindsEachPassageInReadingOrder() async throws {
     let page = try await LoadedPage(html: """
         <html><head></head><body><main><h1>T</h1><p>and more.</p><figure><img alt="A barn"></figure>\
