@@ -205,7 +205,7 @@ private let arxivAbstract = """
     #expect(article.images.isEmpty)
 }
 
-@Test @MainActor func substackPreformattedTextLosesItsHiddenLabel() async throws {
+@Test @MainActor func substackPreformattedTextIsNarratedWithoutItsHiddenLabel() async throws {
     let paragraph = "<p>Sprockets turn into gears under mild conditions, quickly and quietly, for anyone who needs gears.</p>"
     let poem = """
     <div class="preformatted-block" data-component-name="PreformattedTextBlockToDOM"><label class="hide-text" contenteditable="false">\
@@ -215,6 +215,8 @@ private let arxivAbstract = """
     let article = try await extract("<html><body><article>\(paragraph)\(paragraph)\(poem)\(paragraph)</article></body></html>", url: "https://example.substack.com/p/gears")
     #expect(!article.html.contains("original spacing"))
     #expect(article.html.contains("O sprocket,\n    turn</pre>"))
+    let passages = ArticleSpeech.passages(title: "T", html: "<main>\(article.html)<pre>let gear = 1</pre></main>")
+    #expect(passages.suffix(3) == ["O sprocket,", "turn", "Sprockets turn into gears under mild conditions, quickly and quietly, for anyone who needs gears."])
 }
 
 @Test @MainActor func headingSharedAsTitleWinsOverSchemaHeadline() async throws {

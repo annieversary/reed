@@ -3,13 +3,15 @@ import NaturalLanguage
 
 public enum ArticleSpeech {
     /// The passages of a saved reader document to read aloud, one per block, starting with the title.
-    /// Code, tables, drawings and equations are left out, since they don't make sense spoken. A picture standing on its own
+    /// Code, tables, drawings and equations are left out, since they don't make sense spoken. Preformatted text marked as
+    /// a paragraph, like a poem, is read a line at a time. A picture standing on its own
     /// is its own passage, read by its alt text; one beside text is left out, so it doesn't break up the sentence.
     /// The rest of a figure, like its caption, is left out, as are a paper's list of references and its citations in brackets.
     public static func passages(title: String, html: String) -> [String] {
         let body = ArticleHTML.main(of: html)
         let unspoken = #/<(pre|table|svg|script|style)\b.*?</\1\s*>|<span class="missing-image">.*?</span>|<figure class="equation">.*?</figure\s*>/#
             .dotMatchesNewlines().ignoresCase()
+        let verse = #/<pre\b[^>]*\brole="paragraph"[^>]*>(.*?)</pre\s*>/#.dotMatchesNewlines().ignoresCase()
         let references = #/<section\b[^>]*\brole="doc-bibliography"[^>]*>.*?</section\s*>/#.dotMatchesNewlines().ignoresCase()
         let citation = #/(?:\s|&nbsp;)*<span\b[^>]*\brole="doc-biblioref"[^>]*>.*?</span\s*>/#.dotMatchesNewlines().ignoresCase()
         let figure = #/<figure\b[^>]*>(.*?)</figure\s*>/#.dotMatchesNewlines().ignoresCase()
@@ -18,6 +20,7 @@ public enum ArticleSpeech {
         // Source line breaks fall inside paragraphs, so blocks are separated with a character HTML text never contains.
         let blocks = String(body).replacing(references, with: "\u{1}").replacing(citation, with: "")
             .replacing(footnoteMarker()) { $0.1.isEmpty || !$0.2.hasPrefix("<sup") ? String($0.1) : String($0.0) }
+            .replacing(verse) { "\u{1}" + $0.output.1.replacing(#/\R/#, with: "\u{1}") + "\u{1}" }
             .replacing(unspoken, with: "\u{1}")
             .replacing(figure) { "\u{1}" + $0.output.1.matches(of: ArticleHTML.imageTag()).map { "\($0.output)\u{1}" }.joined() }
             .replacing(block, with: "\u{1}").split(separator: "\u{1}")

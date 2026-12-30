@@ -55,6 +55,20 @@ import WebKit
     #expect(found as? [String] == ["P", "H4", "P"])
 }
 
+@Test @MainActor func narrationFindsLinesOfVerse() async throws {
+    let page = try await LoadedPage(html: """
+        <html><head></head><body><main><p>Intro</p><pre role="paragraph">O sprocket,\n    turn</pre><p>After</p></main></body></html>
+        """)
+    _ = try await page.view.callAsyncJavaScript(try BundledResource.text("ReaderNarration", extension: "js") + "\nreturn true;",
+                                                contentWorld: .page)
+    let found = try await page.view.callAsyncJavaScript("""
+        reedNarration.setPassages([["Intro"], ["O sprocket,"], ["turn"], ["After"]]);
+        reedNarration.show(2, 0);
+        return [...reedNarration.elements.map(element => element && element.tagName), document.querySelector('.reed-sentence')?.textContent];
+        """, contentWorld: .page)
+    #expect(found as? [String] == ["P", "PRE", "PRE", "P", "turn"])
+}
+
 @Test @MainActor func narrationKeepsItsPlacePastAPassageFoundFarAhead() async throws {
     let page = try await LoadedPage(html: """
         <html><head></head><body><main><ul><li>Alpha</li></ul><h2>Alpha</h2><p>Text</p><footer><p>Site</p></footer></main></body></html>

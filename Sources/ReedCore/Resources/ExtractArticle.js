@@ -27,6 +27,8 @@ for (const img of doc.querySelectorAll("img")) {
 }
 // Substack heads its preformatted text, like poems, with a note to the author that its stylesheet hides.
 doc.querySelectorAll(".preformatted-block > label.hide-text").forEach(label => label.remove());
+// Preformatted text that's verse or a quote rather than code, from Substack or WordPress, is marked for narration to read.
+doc.querySelectorAll(".preformatted-block > pre, pre.wp-block-verse").forEach(pre => pre.setAttribute("role", "paragraph"));
 // Older ways of marking monospaced text become code, which the reader keeps.
 for (const node of doc.querySelectorAll("tt, kbd, samp")) {
     const code = doc.createElement("code");

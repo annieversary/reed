@@ -3,7 +3,7 @@
 // scrolling away stops that and reports which way it went.
 // Tapping a sentence asks to read from there.
 window.reedNarration = (() => {
-    const blocks = 'p,h1,h2,h3,h4,h5,h6,li,dt,dd,blockquote,div,section,article,header,footer,aside,main,figure,img';
+    const blocks = 'p,h1,h2,h3,h4,h5,h6,li,dt,dd,blockquote,div,section,article,header,footer,aside,main,figure,img,pre[role="paragraph"]';
     const squash = text => text.replace(/\s+/g, '');
     // Narration reads a formula as ArticleText does: by its spoken label, as its text when that's plain,
     // or not at all. Each is read whole, so a sentence can only start or end beside one.
