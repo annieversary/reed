@@ -28,6 +28,24 @@
 			<key>fileRef</key>
 			<string>8A1C9B68090CF9EC3BF00E03</string>
 		</dict>
+		<key>CD52875AC221A3EF16DAEA4E</key>
+		<dict>
+			<key>isa</key>
+			<string>PBXFileReference</string>
+			<key>path</key>
+			<string>Sources/Reed/ArticleContents.swift</string>
+			<key>sourceTree</key>
+			<string>SOURCE_ROOT</string>
+			<key>lastKnownFileType</key>
+			<string>sourcecode.swift</string>
+		</dict>
+		<key>D736DE5FB6F04729E9DFCA8F</key>
+		<dict>
+			<key>isa</key>
+			<string>PBXBuildFile</string>
+			<key>fileRef</key>
+			<string>CD52875AC221A3EF16DAEA4E</string>
+		</dict>
 		<key>51FD3BCF3950165001C111A5</key>
 		<dict>
 			<key>isa</key>
@@ -1198,6 +1216,24 @@
 			<key>fileRef</key>
 			<string>FFB1874159FDB2BF33BC92F7</string>
 		</dict>
+		<key>9D2E2B7CA19A35EE97C07AC9</key>
+		<dict>
+			<key>isa</key>
+			<string>PBXFileReference</string>
+			<key>path</key>
+			<string>Sources/ReedCore/Resources/ReaderContents.js</string>
+			<key>sourceTree</key>
+			<string>SOURCE_ROOT</string>
+			<key>lastKnownFileType</key>
+			<string>text</string>
+		</dict>
+		<key>60DC862BCF8D0BD0A6CEB302</key>
+		<dict>
+			<key>isa</key>
+			<string>PBXBuildFile</string>
+			<key>fileRef</key>
+			<string>9D2E2B7CA19A35EE97C07AC9</string>
+		</dict>
 		<key>994CEE9615F1AD9731B18FE4</key>
 		<dict>
 			<key>isa</key>
@@ -1608,6 +1644,7 @@
 			<key>children</key>
 			<array>
 				<string>8A1C9B68090CF9EC3BF00E03</string>
+				<string>CD52875AC221A3EF16DAEA4E</string>
 				<string>51FD3BCF3950165001C111A5</string>
 				<string>9E39D7113A85A16CC5743EDE</string>
 				<string>58082E44E6C06764D52E1DD7</string>
@@ -1673,6 +1710,7 @@
 				<string>F0BA769FF6C009D39AF6272F</string>
 				<string>794BE653DD175AFB4AD9B138</string>
 				<string>FFB1874159FDB2BF33BC92F7</string>
+				<string>9D2E2B7CA19A35EE97C07AC9</string>
 				<string>994CEE9615F1AD9731B18FE4</string>
 				<string>73A6D04AC98AF842E5B3C0EB</string>
 				<string>6FA398BE76EC039DB7E4A940</string>
@@ -1737,6 +1775,7 @@
 			<key>files</key>
 			<array>
 				<string>6028FB5DE9020B01ED4401D3</string>
+				<string>D736DE5FB6F04729E9DFCA8F</string>
 				<string>A513CBA75EFA9DBEC1CD6A78</string>
 				<string>E5853A88076BB0C1E0B89E16</string>
 				<string>E08D13C4A79B214B6C93A7E8</string>
@@ -1822,6 +1861,7 @@
 				<string>28237ABACD757084E075B439</string>
 				<string>4A73C7488519AA95EFE0670F</string>
 				<string>443B3678810B6A49936EC397</string>
+				<string>60DC862BCF8D0BD0A6CEB302</string>
 				<string>1A6D98B2F4C34A40A4532C70</string>
 				<string>A25A04C3EF4546B5BDF87818</string>
 				<string>AF5669E186A5DDE2758266AA</string>

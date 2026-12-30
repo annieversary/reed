@@ -5,9 +5,21 @@ import LinkPresentation
 import ReedCore
 #endif
 
-/// Lets the reader's owner ask the page about narration.
+/// Lets the reader's owner navigate the page and ask about narration.
 @MainActor final class ReaderProxy {
     fileprivate weak var webView: WKWebView?
+
+    /// The section at the top of the page, or -1 for the introduction.
+    func currentHeading() async -> Int? {
+        guard let webView else { return nil }
+        let value = try? await webView.callAsyncJavaScript("return reedContents.current()", contentWorld: .defaultClient)
+        return webView === self.webView ? value as? Int : nil
+    }
+
+    func jumpToHeading(_ index: Int) {
+        webView?.callAsyncJavaScript("reedContents.jump(index)", arguments: ["index": index],
+                                     in: nil, in: .defaultClient) { _ in }
+    }
 
     /// The first passage at least partly on screen.
     func visiblePassage() async -> Int? {
@@ -89,6 +101,7 @@ struct PageText {
     var notes: ReadableNotes?
     var notesOpen = false
     var cards: [EndCard] = []
+    var onContents: (([ArticleHeading]) -> Void)?
     /// Whether a link leads to an article saved in the library, to open in Reed rather than the browser.
     var isSaved: (URL) -> Bool = { _ in false }
     /// Changes whenever what's saved may have, so links are marked again.
@@ -112,6 +125,13 @@ struct PageText {
         configuration.defaultWebpagePreferences.allowsContentJavaScript = false
         configuration.userContentController.add(coordinator, contentWorld: .defaultClient, name: "readingProgress")
         configuration.userContentController.addUserScript(Self.userScript(Self.script("ReaderProgress")))
+        if onContents != nil {
+            configuration.userContentController.add(coordinator, contentWorld: .defaultClient, name: "articleContents")
+            configuration.userContentController.addUserScript(Self.userScript(Self.script("ReaderContents") + """
+
+            window.webkit.messageHandlers.articleContents.postMessage(reedContents.headings);
+            """))
+        }
         // Articles saved with an older template carry their own background.
         configuration.userContentController.addUserScript(Self.userScript("""
         const style = document.createElement('style');
@@ -275,6 +295,14 @@ struct PageText {
         }
 
         func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+            if message.name == "articleContents" {
+                guard message.webView === parent.proxy?.webView, let rows = message.body as? [[String: Any]] else { return }
+                parent.onContents?(rows.enumerated().compactMap { index, row in
+                    guard let title = row["title"] as? String, let depth = row["depth"] as? Int else { return nil }
+                    return ArticleHeading(id: index, title: title, depth: depth)
+                })
+                return
+            }
             if message.name == "contextLink" {
                 contextLink = (message.body as? String).flatMap(URL.init(string:)).flatMap { isWebLink($0) ? $0 : nil }
                 return

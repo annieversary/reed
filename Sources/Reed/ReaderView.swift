@@ -22,6 +22,7 @@ struct ReaderView: View {
     @Environment(UndoToast.self) private var undo
     @State private var passages: [[String]]?
     @State private var reader = ReaderProxy()
+    @State private var headings: [ArticleHeading] = []
     @State private var position = ReadingPosition()
     @State private var notes: ReadableNotes?
     @State private var notesOpen = false
@@ -44,6 +45,7 @@ struct ReaderView: View {
                 Spacer()
                 if library.contentURL(for: readable) != nil {
                     progressLabel
+                    if !headings.isEmpty && !notesOpen { ArticleContentsButton(headings: headings, reader: reader) }
                     if !isNarrating && !isSaving { listenButton }
                 }
                 readerMenu
@@ -81,6 +83,7 @@ struct ReaderView: View {
                 OfflineWebView(url: url, fontSize: fontSize, progress: readable.progress, anchor: anchor, passages: passages,
                                narrating: isNarrating ? NarrationPosition(passage: narrator.current, sentence: narrator.sentence) : nil,
                                proxy: reader, notes: notes, notesOpen: notesOpen, cards: endCards,
+                               onContents: article == nil ? nil : { headings = $0 },
                                isSaved: { savedArticle(at: $0) != nil }, libraryRevision: library.articles.count) { value in
                     position.scrolled(readable.id, to: value) { [library, readable, narrator] in
                         library.updateProgress(readable, value: value, listening: narrator.readableID == readable.id && narrator.isPlaying)
@@ -151,6 +154,9 @@ struct ReaderView: View {
         .toolbar {
             if library.contentURL(for: readable) != nil {
                 ToolbarItem(placement: .principal) { progressLabel }
+                if !headings.isEmpty && !notesOpen {
+                    ToolbarItem(placement: .primaryAction) { ArticleContentsButton(headings: headings, reader: reader) }
+                }
                 if !isNarrating && !isSaving { ToolbarItem(placement: .primaryAction) { listenButton } }
             }
             ToolbarItem(placement: .primaryAction) { readerMenu }

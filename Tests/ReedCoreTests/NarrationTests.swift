@@ -3,7 +3,7 @@ import Testing
 import WebKit
 @testable import ReedCore
 
-@MainActor private final class LoadedPage: NSObject, WKNavigationDelegate {
+@MainActor final class LoadedPage: NSObject, WKNavigationDelegate {
     let view = WKWebView(frame: .zero, configuration: WKWebViewConfiguration())
     private var continuation: CheckedContinuation<Void, Error>?
 

@@ -230,7 +230,7 @@ window.reedNarration = (() => {
         return box.bottom > 0 && box.top < innerHeight;
     };
     const scrollToCurrent = always => imagesLoaded.then(() => {
-        if (!target) return;
+        if (!target || detached()) return;
         const box = target.getBoundingClientRect();
         if (!always && box.top >= 0 && box.bottom <= innerHeight * 0.75) return;
         window.scrollTo({top: scrollY + box.top - innerHeight * 0.2, behavior: 'smooth'});
@@ -331,6 +331,10 @@ window.reedNarration = (() => {
             if (view.mode === 'following') scrollToCurrent(false);
             else setView(scrolledView(view.at));
             window.reedNotes?.refresh();
+        },
+        // A jump to a section is like scrolling away by hand.
+        detach() {
+            if (view.mode !== 'idle') setView(scrolledView(Date.now()));
         },
         // Back to what's being read, following it again.
         follow() {
