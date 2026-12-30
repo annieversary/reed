@@ -4,7 +4,14 @@ import SwiftData
 /// What narration and notes work from: an article's passages and sentences, and the notes written on it.
 public struct Speech: Sendable {
     public let passages: [String]
-    public let sentences: [[String]]
+    public let readings: [ArticleSpeech.Reading]
+    public var sentences: [[String]] { readings.map(\.sentences) }
+
+    init(title: String, html: String) {
+        let blocks = ArticleSpeech.blocks(title: title, html: html)
+        passages = blocks.map(\.text)
+        readings = blocks.map(ArticleSpeech.Reading.init)
+    }
 }
 
 extension Library {
@@ -23,8 +30,7 @@ extension Library {
 
     nonisolated static func speech(at url: URL, title: String) async -> Speech? {
         guard let html = try? String(contentsOf: url, encoding: .utf8) else { return nil }
-        let passages = ArticleSpeech.passages(title: title, html: html)
-        return Speech(passages: passages, sentences: passages.map(ArticleSpeech.sentences(in:)))
+        return Speech(title: title, html: html)
     }
 
     /// The saved passages and sentences of what's open in the reader, which `speech(for:)` has usually read already.
@@ -32,8 +38,7 @@ extension Library {
         guard let url = contentURL(for: readable) else { return nil }
         if let known = speechCache[PassageKey(content: url, title: readable.title)] { return known }
         return (try? String(contentsOf: url, encoding: .utf8)).map {
-            let passages = ArticleSpeech.passages(title: readable.title, html: $0)
-            return Speech(passages: passages, sentences: passages.map(ArticleSpeech.sentences(in:)))
+            Speech(title: readable.title, html: $0)
         }
     }
 

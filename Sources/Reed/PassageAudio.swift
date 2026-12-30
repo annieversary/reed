@@ -1,5 +1,4 @@
 import AVFoundation
-import CryptoKit
 import FluidAudio
 
 /// A passage's narration as it's kept beside the article: its audio, named by what it says, and when each of its sentences begins.
@@ -17,8 +16,14 @@ enum PassageAudio {
         directory.appendingPathComponent("\(key).json")
     }
 
-    static func key(for sentences: [String]) -> String {
-        SHA256.hash(data: Data(sentences.joined(separator: "\n").utf8)).prefix(12).map { String(format: "%02x", $0) }.joined()
+    /// Kokoro pads each clip with silence. At a voice change within a sentence,
+    /// leave a short breath on either side and keep the sentence's outer edges intact.
+    static func trimmed(_ audio: [Float], leading: Bool, trailing: Bool) -> ArraySlice<Float> {
+        let margin = Int(0.09 * sampleRate)
+        var start = 0, end = audio.count
+        if leading, let first = audio.firstIndex(where: { abs($0) > 0.002 }) { start = max(0, first - margin) }
+        if trailing, let last = audio.lastIndex(where: { abs($0) > 0.002 }) { end = min(audio.count, last + margin) }
+        return audio[start..<end]
     }
 
     @concurrent static func buffer(at url: URL) async -> sending AVAudioPCMBuffer? {

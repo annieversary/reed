@@ -10,22 +10,30 @@ struct SettingsView: View {
     #endif
     @State private var showingSubstackSignIn = false
 
+    private func voices<Tag: Hashable>(_ tag: @escaping (String) -> Tag) -> some View {
+        ForEach(Narrator.Voice.Accent.allCases, id: \.self) { accent in
+            Section(accent.rawValue) {
+                ForEach(Narrator.Voice.all.filter { $0.accent == accent }) { voice in
+                    Text(voice.name).tag(tag(voice.id))
+                }
+            }
+        }
+    }
+
     var body: some View {
         @Bindable var narrator = narrator
         Form {
             Section {
-                Picker("Voice", selection: $narrator.voice) {
-                    ForEach(Narrator.Voice.Accent.allCases, id: \.self) { accent in
-                        Section(accent.rawValue) {
-                            ForEach(Narrator.Voice.all.filter { $0.accent == accent }) { voice in
-                                Text(voice.name).tag(voice.id)
-                            }
-                        }
-                    }
+                Picker("Narrator", selection: $narrator.voice) {
+                    voices { $0 }
+                }
+                Picker("Quotes", selection: $narrator.quoteVoice) {
+                    Text("Same as narrator").tag(String?.none)
+                    voices { Optional($0) }
                 }
                 HStack(spacing: 8) {
                     if narrator.previewVoice == nil {
-                        Button("Play Sample", systemImage: "play.fill") { narrator.preview(narrator.voice) }
+                        Button("Play Sample", systemImage: "play.fill") { narrator.preview() }
                     } else {
                         Button("Stop Sample", systemImage: "stop.fill") { narrator.stopPreview() }
                         if !narrator.isPreviewPlaying {
@@ -59,7 +67,6 @@ struct SettingsView: View {
         }
         .formStyle(.grouped)
         .sheet(isPresented: $showingSubstackSignIn) { SubstackSignInView() }
-        .onChange(of: narrator.voice) { if narrator.previewVoice != nil { narrator.stopPreview() } }
         .onDisappear { narrator.stopPreview() }
         #if os(macOS)
         .frame(width: 420)

@@ -139,12 +139,12 @@ import ReedCore
     private static func checkPlayback(library: Library, narrator: Narrator) async throws {
         let queued = library.listeningQueue
         for article in queued {
-            guard let speech = await library.speech(for: article), let last = speech.sentences.last,
+            guard let speech = await library.speech(for: article), let last = speech.readings.last,
                   let version = article.contentVersion else { throw Failure(message: "Missing queued text") }
             article.narrationPassage = speech.passages.count - 1
             let directory = library.storage.audioDirectory(article.id, version: version, voice: narrator.voice)
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-            let url = PassageAudio.audioURL(PassageAudio.key(for: last), in: directory)
+            let url = PassageAudio.audioURL(last.audioKey(quoteVoice: narrator.distinctQuoteVoice), in: directory)
             try await PassageAudio.write([Float](repeating: 0, count: 2400), to: url)
         }
         narrator.playNextArticle(in: library)

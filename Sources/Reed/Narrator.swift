@@ -79,21 +79,48 @@ final class Narrator {
         didSet {
             guard voice != oldValue else { return }
             UserDefaults.standard.set(voice, forKey: "narrationVoice")
-            guard let item, let library, let version = item.contentVersion else { return }
-            directory = library.storage.audioDirectory(item.location, version: version, voice: voice)
-            durations = [:]
-            sentenceStarts = [:]
-            measure()
-            heard = 0
-            if isPlaying {
-                start(at: current)
-            } else {
-                // The old voice's queued audio goes; the new one is made and queued on resuming.
-                flush()
-                cancelSynthesis()
-                playback.unqueue()
-            }
+            voicesChanged()
         }
+    }
+
+    /// Nil follows the narrator, including when the narrator changes.
+    var quoteVoice: String? = UserDefaults.standard.string(forKey: "narrationQuoteVoice").flatMap { Voice($0) }?.id {
+        didSet {
+            guard quoteVoice != oldValue else { return }
+            UserDefaults.standard.set(quoteVoice, forKey: "narrationQuoteVoice")
+            voicesChanged()
+        }
+    }
+
+    var distinctQuoteVoice: String? { quoteVoice == voice ? nil : quoteVoice }
+
+    private func voicesChanged() {
+        stopPreview()
+        previewError = nil
+        guard item != nil else { return }
+        let oldDirectory = directory, oldKeys = keys
+        selectAudio()
+        guard oldDirectory != directory || oldKeys != keys else { return }
+        durations = [:]
+        sentenceStarts = [:]
+        measure()
+        heard = 0
+        if isPlaying {
+            start(at: current, sentence: sentence)
+        } else {
+            // The old voices' queued audio goes, and the new audio is queued on resuming.
+            flush()
+            cancelSynthesis()
+            playback.unqueue()
+            pendingSentence = sentence
+        }
+    }
+
+    private func selectAudio() {
+        guard let item, let library, let version else { return }
+        directory = library.storage.audioDirectory(item.location, version: version, voice: voice)
+        let quote = distinctQuoteVoice
+        keys = readings.map { $0.audioKey(quoteVoice: quote) }
     }
 
     /// The voice whose sample is being prepared or played.
@@ -110,7 +137,7 @@ final class Narrator {
     }
 
     @ObservationIgnored private var passages: [String] = []
-    @ObservationIgnored private var sentences: [[String]] = []
+    @ObservationIgnored private var readings: [ArticleSpeech.Reading] = []
     /// Names each passage's audio by what it says, so audio made before the passages were split differently isn't reused.
     @ObservationIgnored private var keys: [String] = []
     @ObservationIgnored private var item: (any Readable)?
@@ -161,7 +188,7 @@ final class Narrator {
     private static let sample = "This is how articles will sound when Reed reads them aloud."
     private static let lookahead = 3
     /// The shorter beat between sentences of a passage.
-    private static let sentencePause = 0.15
+    private static let sentenceSilence = [Float](repeating: 0, count: Int(0.15 * PassageAudio.sampleRate))
     /// Kokoro reads at roughly this pace, to estimate passages not synthesized yet.
     private static let wordsPerSecond = 2.8
     /// "Previous" restarts the passage rather than going back once it's this far in.
@@ -257,11 +284,10 @@ final class Narrator {
         source = item.source
         book = item is BookChapter ? item.source : nil
         passages = speech.passages
-        sentences = speech.sentences
-        keys = speech.sentences.map(PassageAudio.key(for:))
+        readings = speech.readings
+        selectAudio()
         estimates = passages.map { Double($0.split(whereSeparator: \.isWhitespace).count) / Self.wordsPerSecond + PassageAudio.pause }
         passageCount = passages.count
-        directory = library.storage.audioDirectory(item.location, version: version, voice: voice)
         self.artwork = artwork
         playback = .paused(since: nil, queued: false)
         measure()
@@ -326,6 +352,8 @@ final class Narrator {
         let pausedFor = pausedAt.map { Date.now.timeIntervalSince($0) } ?? 0
         if pausedFor >= Self.passageRewindPause {
             start(at: current)
+        } else if !queued, let pendingSentence {
+            start(at: current, sentence: pendingSentence)
         } else if pausedFor >= Self.sentenceRewindPause {
             start(at: current, offset: starts(of: current)[sentenceIndex(at: heard)])
         } else if queued, restartEngine() {
@@ -418,11 +446,12 @@ final class Narrator {
         stopTracking()
         readableID = nil
         passages = []
-        sentences = []
+        readings = []
         keys = []
         passageCount = 0
         current = 0
         sentence = 0
+        pendingSentence = nil
         scheduled = -1
         playback = .idle
         directory = nil
@@ -436,8 +465,9 @@ final class Narrator {
         startFrames = [:]
     }
 
-    /// Plays a short sample in `voice`, pausing narration. Samples are kept in the caches, so each is only made once.
-    func preview(_ voice: String) {
+    /// Preview both voices together, pausing narration. Keep each combination in the cache.
+    func preview() {
+        let voice = voice, quote = distinctQuoteVoice
         stopPreview()
         pause()
         previewVoice = voice
@@ -445,10 +475,16 @@ final class Narrator {
         previewTask = Task { [weak self] in
             do {
                 let directory = URL.cachesDirectory.appendingPathComponent("VoiceSamples", isDirectory: true)
-                let url = directory.appendingPathComponent("\(voice).m4a")
+                let name = quote.map { "\(voice)-\($0)" } ?? voice
+                let url = directory.appendingPathComponent("\(name).m4a")
                 if !FileManager.default.fileExists(atPath: url.path) {
                     guard let kokoro = try await self?.loadKokoro() else { return }
-                    let samples = try await Self.synthesize(Self.sample, voice: voice, with: kokoro)
+                    var samples = try await Self.synthesize(Self.sample, voice: voice, with: kokoro)
+                    if let quote {
+                        try Task.checkCancellation()
+                        samples += Self.sentenceSilence
+                        samples += try await Self.synthesize("And this is how quotations will sound.", voice: quote, with: kokoro)
+                    }
                     try Task.checkCancellation()
                     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
                     try await PassageAudio.write(samples, to: url)
@@ -570,7 +606,7 @@ final class Narrator {
             if epoch != self.epoch || index != scheduled + 1 {
                 needsScheduling = true
             } else if let buffer {
-                if let starts, starts.count == sentences[index].count { sentenceStarts[index] = starts }
+                if let starts, starts.count == readings[index].sentences.count { sentenceStarts[index] = starts }
                 enqueue(buffer, at: index)
                 needsScheduling = true
             }
@@ -632,10 +668,11 @@ final class Narrator {
     /// Measures the passages already synthesized, away from the main thread.
     private func measure() {
         guard let directory else { return }
+        let keys = keys
         let urls = keys.map { PassageAudio.audioURL($0, in: directory) }
         Task { [weak self] in
             let lengths = await PassageAudio.lengths(of: urls)
-            guard let self, self.directory == directory else { return }
+            guard let self, self.directory == directory, self.keys == keys else { return }
             durations.merge(lengths) { known, _ in known }
             updateNowPlaying()
         }
@@ -650,7 +687,7 @@ final class Narrator {
     /// before they were kept. Called as playback is followed, so it never touches the disk itself.
     private func starts(of index: Int) -> [Double] {
         if let known = sentenceStarts[index] { return known }
-        let parts = sentences.indices.contains(index) ? sentences[index] : []
+        let parts = readings.indices.contains(index) ? readings[index].sentences : []
         guard parts.count > 1, durations[index] != nil else { return [0] }
         let lengths = parts.map { Double($0.count) }
         let spoken = max(duration(of: index) - PassageAudio.pause, 0)
@@ -763,31 +800,38 @@ final class Narrator {
         pauseSynthesis()
         guard let directory else { return }
         let replaced: Task<Void, Never>? = if case .stopped(let finishing) = synthesis { finishing } else { nil }
-        let sentences = sentences, keys = keys, voice = voice
+        let readings = readings, keys = keys, voice = voice, quote = distinctQuoteVoice
         synthesis = .running(Task { [weak self] in
             await replaced?.value
             do {
                 try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-                for index in start..<sentences.count {
+                for index in start..<readings.count {
                     let url = PassageAudio.audioURL(keys[index], in: directory)
                     guard !FileManager.default.fileExists(atPath: url.path) else { continue }
                     guard let kokoro = try await self?.loadKokoro() else { return }
                     var samples: [Float] = [], starts: [Double] = []
-                    for (number, sentence) in sentences[index].enumerated() {
-                        try Task.checkCancellation()
-                        if number > 0 { samples += [Float](repeating: 0, count: Int(Self.sentencePause * PassageAudio.sampleRate)) }
+                    let reading = readings[index]
+                    for number in reading.sentences.indices {
+                        if number > 0 { samples += Self.sentenceSilence }
                         starts.append(Double(samples.count) / PassageAudio.sampleRate)
-                        samples += try await Self.synthesize(ArticleSpeech.spoken(sentence), voice: voice, with: kokoro)
+                        let runs = reading.runs(at: number, usingQuoteVoice: quote != nil)
+                        for (part, run) in runs.enumerated() {
+                            try Task.checkCancellation()
+                            let speaker = run.quoted ? (quote ?? voice) : voice
+                            let audio = try await Self.synthesize(ArticleSpeech.spoken(run.text), voice: speaker, with: kokoro)
+                            samples += PassageAudio.trimmed(audio, leading: part > 0, trailing: part + 1 < runs.count)
+                        }
                     }
                     try Task.checkCancellation()
                     // Written first, so a passage's audio is never there without its sentence times.
                     try JSONEncoder().encode(starts).write(to: PassageAudio.sentencesURL(keys[index], in: directory), options: .atomic)
                     let length = try await PassageAudio.write(samples, to: url)
-                    if self?.directory == directory {
-                        self?.durations[index] = length
-                        self?.updateNowPlaying()
+                    // A pause during the write still needs the finished audio queued on resume.
+                    if let self, self.directory == directory, self.keys == keys {
+                        durations[index] = length
+                        updateNowPlaying()
+                        scheduleReady()
                     }
-                    self?.scheduleReady()
                 }
                 if !Task.isCancelled { self?.synthesis = .stopped(finishing: nil) }
             } catch where !Task.isCancelled {

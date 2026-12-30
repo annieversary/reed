@@ -209,3 +209,100 @@ import WebKit
         """, contentWorld: .page)
     #expect(found as? [String] == ["P:Intro", "LI:OneSub", "LI:Sub", "P:Two", "P:After"])
 }
+
+@Test func narrationQuotesNestedBlocksWithoutMovingPassages() {
+    let speech = Speech(title: "“Title!”", html: """
+        <main><h2>“Heading!”</h2><p>Before.</p><blockquote title="a > b"><p>First. Second.</p>
+        <blockquote>Nested.</blockquote><p>Still quoted.</p></blockquote><p>After.</p></main>
+        """)
+    #expect(speech.passages == ["“Title!”", "“Heading!”", "Before.", "First. Second.", "Nested.", "Still quoted.", "After."])
+    #expect(speech.readings.map { $0.quotes.count } == [0, 0, 0, 2, 1, 1, 0])
+    #expect(speech.sentences == speech.passages.map(ArticleSpeech.sentences(in:)))
+}
+
+@Test func narrationQuotesOnlyMarkedWordsAndKeepsSentenceBoundaries() {
+    let speech = Speech(title: "T", html: """
+        <p>Well said. Say <q>say <em>this</em></q>, then say this. Next.</p>
+        <p>He wrote <q>one <q>two</q><br>three</q> and left.</p>
+        <p><q>Ready? Go!</q> Now.</p>
+        """)
+    let passage = speech.readings[1]
+    #expect(passage.sentences == ["Well said.", "Say say this , then say this.", "Next."])
+    let runs = passage.runs(at: 1, usingQuoteVoice: true)
+    #expect(runs.map(\.text) == ["Say", "say this ,", "then say this."])
+    #expect(runs.map(\.quoted) == [false, true, false])
+    #expect(passage.runs(at: 1, usingQuoteVoice: false) == [.init(text: passage.sentences[1], quoted: false)])
+    #expect(speech.readings[2].quotes[0]?.map(\.text) == ["He wrote", "one two"])
+    #expect(speech.readings[3].quotes[0]?.map(\.quoted) == [true, false])
+    #expect(speech.readings[4].quotes.keys.sorted() == [0, 1])
+}
+
+@Test func narrationQuotesStandaloneDialogue() {
+    let speech = Speech(title: "T", html: """
+        <p>She paused. “Are you ready? Let’s go!” He nodded.</p>
+        <p>&quot;We’re here.&quot;</p><p>‘Don’t leave!’</p><p>'I can't wait!'</p>
+        <p>The “next big thing” is 12" wide.</p><p>“Just a title”</p>
+        <p>“Never closed. Still here.</p><p>Back to normal.”</p>
+        """)
+    #expect(speech.readings[1].quotes.keys.sorted() == [1, 2])
+    #expect(speech.readings.dropFirst(2).map { $0.quotes.count } == [1, 1, 1, 0, 0, 0, 0])
+}
+
+@Test func narrationLeavesDialogueAttributionsWithTheNarrator() {
+    let speech = Speech(title: "T", html: """
+        <p>“I don’t think we’re going to make it,” she said.</p>
+        <p>She said, “Try again.”</p><p>“Already,” he said.</p>
+        <p>"I know," he said, "but it's late."</p>
+        <p>‘Don’t go’, she whispered.</p><p>He asked “Ready?”</p>
+        <p>“Wait here” she said.</p><p>She replied, “He said, ‘Hello.’ I waved.”</p>
+        """)
+    let reading = speech.readings[1]
+    #expect(reading.sentences == ["“I don’t think we’re going to make it,” she said."])
+    #expect(reading.quotes[0] == [.init(text: "“I don’t think we’re going to make it,”", quoted: true),
+                                  .init(text: "she said.", quoted: false)])
+    #expect(reading.runs(at: 0, usingQuoteVoice: false) == [.init(text: reading.sentences[0], quoted: false)])
+    #expect(speech.readings[2].quotes[0]?.map(\.quoted) == [false, true])
+    #expect(speech.readings[3].quotes[0]?.map(\.quoted) == [true, false])
+    #expect(speech.readings[4].quotes[0]?.map(\.text) == [#""I know,""#, "he said,", #""but it's late.""#])
+    #expect(speech.readings[4].quotes[0]?.map(\.quoted) == [true, false, true])
+    #expect(speech.readings[5].quotes[0]?.map(\.quoted) == [true, false])
+    #expect(speech.readings[6].quotes[0]?.map(\.quoted) == [false, true])
+    #expect(speech.readings[7].quotes[0]?.map(\.quoted) == [true, false])
+    #expect(speech.readings[8].quotes[0]?.map(\.quoted) == [false, true])
+}
+
+@Test func narrationKeepsDialogueAcrossSentencesAndAlongsideMarkup() {
+    let speech = Speech(title: "T", html: """
+        <p>She said, “Wait. I’m coming,” then left. He waved.</p>
+        <p>She read <q>the last line</q> and said, “Time to go.”</p>
+        <p>He called it “vibe coding.”</p><p>“Simple,” for example, is subjective.</p>
+        <p>He defined “vibe coding” and said it was popular.</p>
+        <p>It’s 6' 2" by 8' 4".</p><p>He said, “Never closed.</p>
+        """)
+    #expect(speech.readings[1].quotes[0]?.map(\.quoted) == [false, true])
+    #expect(speech.readings[1].quotes[1]?.map(\.quoted) == [true, false])
+    #expect(speech.readings[1].quotes[2] == nil)
+    #expect(speech.readings[2].quotes[0]?.map(\.quoted) == [false, true, false, true])
+    #expect(speech.readings.dropFirst(3).allSatisfy { $0.quotes.isEmpty })
+}
+
+@Test func narrationReusesOnlyMatchingAudioAcrossQuoteVoices() {
+    let speech = Speech(title: "T", html: """
+        <p>One two three.</p><p><q>One</q> two three.</p><p>One <q>two</q> three.</p><blockquote>One two three.</blockquote>
+        """)
+    let readings = speech.readings.dropFirst()
+    #expect(Set(readings.map { $0.audioKey(quoteVoice: nil) }).count == 1)
+    #expect(Set(readings.map { $0.audioKey(quoteVoice: "am_michael") }).count == 4)
+    for (index, reading) in readings.enumerated() {
+        let first = reading.audioKey(quoteVoice: "am_michael"), second = reading.audioKey(quoteVoice: "bf_emma")
+        #expect((first == second) == (index == 0))
+    }
+}
+
+@MainActor @Test func narrationKeepsQuotesFromImportedArticles() async throws {
+    let text = String(repeating: "<p>A paragraph long enough for Readability to take this for the article it is reading.</p>", count: 6)
+    let html = "<html><body><article><h1>Quotes</h1>\(text)<p>And <q>one more</q> for luck.</p></article></body></html>"
+    let article = try await ArticleExtractor().extract(html: html, url: URL(string: "https://example.com/post")!) { _ in "" }
+    let speech = Speech(title: "T", html: article.html)
+    #expect(speech.readings.last?.quotes[0]?.map(\.quoted) == [false, true, false])
+}

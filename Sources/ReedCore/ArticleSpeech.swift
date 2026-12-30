@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import NaturalLanguage
 
@@ -8,22 +9,72 @@ public enum ArticleSpeech {
     /// is its own passage, read by its alt text; one beside text is left out, so it doesn't break up the sentence.
     /// A figure's caption takes precedence over its pictures. A paper's references and citations in brackets are left out.
     public static func passages(title: String, html: String) -> [String] {
+        blocks(title: title, html: html).map(\.text)
+    }
+
+    struct Passage {
+        let text: String
+        var quoted = false
+        var dialogue = true
+        var quotedWords = IndexSet()
+    }
+
+    static func blocks(title: String, html: String) -> [Passage] {
         let body = ArticleHTML.main(of: html)
         let unspoken = #/<(pre|table|svg|script|style)\b.*?</\1\s*>|<span class="missing-image">.*?</span>|<figure class="equation">.*?</figure\s*>/#
             .dotMatchesNewlines().ignoresCase()
         let verse = #/<pre\b[^>]*\brole="paragraph"[^>]*>(.*?)</pre\s*>/#.dotMatchesNewlines().ignoresCase()
         let references = #/<section\b[^>]*\brole="doc-bibliography"[^>]*>.*?</section\s*>/#.dotMatchesNewlines().ignoresCase()
         let citation = #/(?:\s|&nbsp;)*<span\b[^>]*\brole="doc-biblioref"[^>]*>.*?</span\s*>/#.dotMatchesNewlines().ignoresCase()
-        let block = #/</?(?:p|div|h[1-6]|li|ul|ol|dl|dt|dd|blockquote|section|article|header|footer|aside|hr)\b[^>]*>|<br\s*/?>/#
+        let block = #/<(/?)(p|div|h[1-6]|li|ul|ol|dl|dt|dd|blockquote|section|article|header|footer|aside|hr|br)\b(?:"[^"]*"|'[^']*'|[^"'>])*>|\u{1}/#
             .ignoresCase()
         // Source line breaks fall inside paragraphs, so blocks are separated with a character HTML text never contains.
         let readable = String(body).replacing(references, with: "\u{1}").replacing(citation, with: "")
             .replacing(footnoteMarker()) { $0.1.isEmpty || !$0.2.hasPrefix("<sup") ? String($0.1) : String($0.0) }
             .replacing(verse) { "\u{1}" + $0.output.1.replacing(#/\R/#, with: "\u{1}") + "\u{1}" }
             .replacing(unspoken, with: "\u{1}")
-        let blocks = readingFigures(in: readable).replacing(block, with: "\u{1}").split(separator: "\u{1}")
-        return ([title] + blocks.flatMap { spoken(block: String($0)) })
-            .filter { $0.contains { $0.isLetter || $0.isNumber } }
+        let html = readingFigures(in: readable)
+        var result = [Passage(text: title, dialogue: false)]
+        var blockquoteDepth = 0, inlineDepth = 0, heading = false
+        var start = html.startIndex
+        func appendBlock(until end: String.Index) {
+            guard start < end else { return }
+            let fragment = String(html[start..<end])
+            let words = inlineQuotes(in: fragment, depth: &inlineDepth)
+            for text in spoken(block: fragment) {
+                result.append(Passage(text: text, quoted: blockquoteDepth > 0, dialogue: !heading, quotedWords: words))
+            }
+        }
+        for match in html.matches(of: block) {
+            appendBlock(until: match.range.lowerBound)
+            start = match.range.upperBound
+            guard let tag = match.2?.lowercased() else { continue }
+            let opening = match.1 == ""
+            if tag == "blockquote" { blockquoteDepth = max(0, blockquoteDepth + (opening ? 1 : -1)) }
+            if tag.first == "h", tag.last?.isNumber == true { heading = opening }
+        }
+        appendBlock(until: html.endIndex)
+        return result.filter { $0.text.contains { $0.isLetter || $0.isNumber } }
+    }
+
+    /// Plain text puts a space at each tag. Count words on either side of <q> so repeated
+    /// phrases, nested markup and quotes crossing a line break keep their place.
+    private static func inlineQuotes(in html: String, depth: inout Int) -> IndexSet {
+        guard depth > 0 || html.contains("<") else { return [] }
+        let tag = #/<(/?)q\b(?:"[^"]*"|'[^']*'|[^"'>])*>/#.ignoresCase()
+        var words = IndexSet(), offset = 0, start = html.startIndex
+        for match in html.matches(of: tag) {
+            let count = ArticleText.plain(String(html[start..<match.range.lowerBound])).split(separator: " ").count
+            if depth > 0 { words.insert(integersIn: offset..<(offset + count)) }
+            offset += count
+            depth = max(0, depth + (match.1.isEmpty ? 1 : -1))
+            start = match.range.upperBound
+        }
+        if depth > 0 {
+            let count = ArticleText.plain(String(html[start...])).split(separator: " ").count
+            words.insert(integersIn: offset..<(offset + count))
+        }
+        return words
     }
 
     /// Keep a figure's readable caption, otherwise its pictures and subfigures in order. A paper may nest
@@ -113,6 +164,132 @@ public enum ArticleSpeech {
             return true
         }
         return sentences.isEmpty ? [passage] : sentences
+    }
+
+    public struct Run: Equatable, Sendable {
+        public let text: String
+        public let quoted: Bool
+    }
+
+    /// Only sentences containing quotes need an alternate reading. Notes, seeking and
+    /// highlighting still refer to the original sentences, even for an inline <q>.
+    public struct Reading: Sendable {
+        public let sentences: [String]
+        let quotes: [Int: [Run]]
+
+        init(_ passage: Passage) {
+            let sentences = ArticleSpeech.sentences(in: passage.text)
+            self.sentences = sentences
+            var quotedWords = passage.quotedWords
+            if passage.dialogue, !passage.quoted, passage.text.contains(where: { Self.closingQuote[$0] != nil }) {
+                quotedWords.formUnion(Self.dialogue(in: sentences))
+            }
+            var quotes: [Int: [Run]] = [:], offset = 0
+            for (index, sentence) in sentences.enumerated() {
+                if passage.quoted {
+                    quotes[index] = [Run(text: sentence, quoted: true)]
+                } else if !quotedWords.isEmpty {
+                    let words = sentence.split(separator: " ")
+                    let runs = Self.runs(words, quoted: quotedWords, offset: offset)
+                    if runs.contains(where: \.quoted) { quotes[index] = runs }
+                    offset += words.count
+                }
+            }
+            self.quotes = quotes
+        }
+
+        public func runs(at index: Int, usingQuoteVoice: Bool) -> [Run] {
+            if usingQuoteVoice, let runs = quotes[index] { return runs }
+            return [Run(text: sentences[index], quoted: false)]
+        }
+
+        /// Keep the original key for single-voice audio. The same words can also occur
+        /// with different <q> boundaries, each needing its own audio and sentence times.
+        public func audioKey(quoteVoice: String?) -> String {
+            var text = sentences.joined(separator: "\n")
+            if let quoteVoice, !quotes.isEmpty {
+                text += "\u{0}\(quoteVoice)"
+                for index in sentences.indices {
+                    guard let runs = quotes[index] else { continue }
+                    text += "\n\(index)"
+                    for run in runs { text += "\(run.quoted ? "q" : "n")\(run.text.utf8.count)" }
+                }
+            }
+            return SHA256.hash(data: Data(text.utf8)).prefix(12).map { String(format: "%02x", $0) }.joined()
+        }
+
+        private static let closingQuote: [Character: Character] = ["“": "”", "\"": "\"", "‘": "’", "'": "'"]
+        private static let speechVerbs: Set<String> = [
+            "said", "says", "asked", "asks", "replied", "replies", "answered", "added", "whispered",
+            "shouted", "cried", "yelled", "murmured", "called", "continued", "wrote", "writes"
+        ]
+
+        private static func introducesSpeech(_ word: Substring) -> Bool {
+            guard let last = word.last else { return false }
+            return ",:—".contains(last) || speechVerbs.contains(word.lowercased())
+        }
+
+        /// A comma can also end a quoted term, as in “simple,” for example.
+        /// Look for a speaker or speech verb before treating it as dialogue.
+        private static func attribution(_ words: ArraySlice<Substring>, afterComma: Bool) -> Bool {
+            guard let first = words.first else { return false }
+            let speaker = first.first?.isUppercase == true || ["he", "she", "they", "we", "you"].contains(first)
+            if afterComma && speaker { return true }
+            let limit = afterComma ? 5 : speaker ? 3 : 1
+            return words.prefix(limit).contains { speechVerbs.contains($0.prefix(while: \.isLetter).lowercased()) }
+        }
+
+        /// Mark only the words between matched quotes, using the same positions as <q>.
+        /// Speech can span sentences or resume after an attribution in the same sentence.
+        private static func dialogue(in sentences: [String]) -> IndexSet {
+            var result = IndexSet(), offset = 0
+            var pending: (start: Int, close: Character, introduced: Bool)?
+            for sentence in sentences {
+                let words = sentence.split(separator: " ")
+                for (index, word) in words.enumerated() {
+                    let position = offset + index
+                    // Leave nested quotations in the outer speaker's voice.
+                    if let first = word.first, let close = closingQuote[first], pending == nil || pending?.close == close {
+                        pending = (position, close, index > 0 && introducesSpeech(words[index - 1]))
+                    }
+                    guard let pair = pending else { continue }
+                    // Quotes may precede the comma in British punctuation. Apostrophes
+                    // inside words and inch marks after numbers aren't dialogue openers.
+                    let token = word.last == "," || word.last == "." ? word.dropLast() : word[...]
+                    guard token.last == pair.close, position != pair.start || token.count > 1 else { continue }
+                    pending = nil
+                    let end = token.dropLast().last ?? (index > 0 ? words[index - 1].last : nil)
+                    guard let end else { continue }
+                    let after = words.dropFirst(index + 1)
+                    let comma = end == "," || word.last == ","
+                    let complete = ".!?…".contains(end) || word.last == "."
+                    let standalone = pair.start <= offset && ".!?…".contains(end)
+                    let introduced = pair.introduced && (complete || comma)
+                    if standalone || introduced || attribution(after, afterComma: comma) {
+                        result.insert(integersIn: pair.start...position)
+                    }
+                }
+                offset += words.count
+            }
+            return result
+        }
+
+        /// Attach punctuation outside a tag to the adjoining words. Never send a
+        /// stand-alone comma or period to the synthesizer.
+        private static func runs(_ words: [Substring], quoted: IndexSet, offset: Int) -> [Run] {
+            var result: [Run] = []
+            var start = 0, role: Bool?
+            for (index, word) in words.enumerated() where word.contains(where: { $0.isLetter || $0.isNumber }) {
+                let quote = quoted.contains(offset + index)
+                if let role, role != quote {
+                    result.append(Run(text: words[start..<index].joined(separator: " "), quoted: role))
+                    start = index
+                }
+                role = quote
+            }
+            result.append(Run(text: words[start...].joined(separator: " "), quoted: role ?? false))
+            return result
+        }
     }
 
     /// A sentence as Kokoro should be given it, with shorthand said in words (see `inWords(_:)`).
