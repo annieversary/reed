@@ -11,7 +11,7 @@ public enum DownloadState: String, Codable, Sendable {
         case .queued: "Queued"
         case .downloading: "Saving article…"
         case .ready: "Available offline"
-        case .partial: "Text saved · some images missing"
+        case .partial: "Some images missing"
         case .failed: "Couldn't save"
         }
     }
