@@ -203,7 +203,7 @@ import Testing
     #expect(ArticleText.plain(labelled) == "With n teeth, p squared is at most n holds.")
 }
 
-@Test func narrationReadsBlocksButSkipsCodeAndCaptions() {
+@Test func narrationReadsBlocksAndCaptionsButSkipsCode() {
     let document = ArticleHTML.document(title: "Ignored <title>", author: "Byline", domain: "example.com", minutes: 4, body: """
         <h2>Fish &amp; chips</h2><p>First line
         continues here.</p><figure><img src="image-0"><figcaption>A caption</figcaption></figure>
@@ -211,12 +211,12 @@ import Testing
         <p><span class="missing-image">[Image unavailable: chart]</span></p><blockquote><p>Quoted</p></blockquote><p> — </p>
         """)
     #expect(ArticleSpeech.passages(title: "A Title", html: document)
-            == ["A Title", "Fish & chips", "First line continues here.", "One", "Two", "lines", "Quoted"])
+            == ["A Title", "Fish & chips", "First line continues here.", "A caption", "One", "Two", "lines", "Quoted"])
 }
 
 @Test func narrationReadsPicturesByTheirAltText() {
     let body = """
-        <p>Before</p><figure><img src="image-0" alt="A red barn &amp; snow"><figcaption>Winter</figcaption></figure>
+        <p>Before</p><figure><img src="image-0" alt="A red barn &amp; snow"><figcaption title="a > b">&nbsp; — <sup>1</sup></figcaption></figure>
         <p>Look <img src="image-1" alt="a chart of sales"> here <img src="image-2" alt="😀"> now</p>
         <p><a href="x"><img src="image-4" alt="A map > a list"></a></p><p><img src="image-5" alt="Photo 3"><img src="image-6" alt="cover.JPG"></p>
         <div><img src="image-7" data-alt="ignored" alt="e^{i\\pi}"><br>Caption-like text</div>
@@ -224,6 +224,28 @@ import Testing
         """
     #expect(ArticleSpeech.passages(title: "T", html: "<main>\(body)</main>")
             == ["T", "Before", "Image: A red barn & snow", "Look here now", "Image: A map > a list", "Caption-like text", "After"])
+}
+
+@Test func narrationPrefersTheFiguresCaptionToItsPictures() {
+    let body = """
+        <p>Before</p><figure><figcaption id="winter">Winter in <em>snow &amp; ice</em></figcaption>
+        <a href="x"><img alt="A barn"></a><img alt="A field"></figure>
+        <figure><img alt="Repeated"><figcaption>Repeated</figcaption></figure>
+        <figure><figcaption>Only a caption.</figcaption></figure>
+        <figure class="equation"><img alt="Ignored"><figcaption>Equation</figcaption></figure><p>After</p>
+        """
+    #expect(ArticleSpeech.passages(title: "T", html: body)
+            == ["T", "Before", "Winter in snow & ice", "Repeated", "Only a caption.", "After"])
+}
+
+@Test func narrationUsesPanelDescriptionsOnlyWithoutAnOverallCaption() {
+    let panels = """
+        <figure><img alt="First"><figcaption>Left panel</figcaption></figure>
+        <figure><img alt="Second"></figure>
+        """
+    let body = "<figure>\(panels)<figcaption>Both panels</figcaption></figure><figure>\(panels)</figure><p>After</p>"
+    #expect(ArticleSpeech.passages(title: "T", html: body)
+            == ["T", "Both panels", "Left panel", "Image: Second", "After"])
 }
 
 @Test func narrationSkipsFootnoteMarkersButNotExponents() {

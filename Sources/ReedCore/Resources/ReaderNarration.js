@@ -3,7 +3,7 @@
 // scrolling away stops that and reports which way it went.
 // Tapping a sentence asks to read from there.
 window.reedNarration = (() => {
-    const blocks = 'p,h1,h2,h3,h4,h5,h6,li,dt,dd,blockquote,div,section,article,header,footer,aside,main,figure,img,pre[role="paragraph"]';
+    const blocks = 'p,h1,h2,h3,h4,h5,h6,li,dt,dd,blockquote,div,section,article,header,footer,aside,main,figure,figcaption,img,pre[role="paragraph"]';
     const squash = text => text.replace(/\s+/g, '');
     // Narration reads a formula as ArticleText does: by its spoken label, as its text when that's plain,
     // or not at all. Each is read whole, so a sentence can only start or end beside one.
@@ -29,7 +29,7 @@ window.reedNarration = (() => {
     };
     const imageText = img => {
         const alt = img.alt.trim().replace(/\s+/g, ' ');
-        return worthReading(alt) && !img.closest('figure.equation') && !besideText(img) ? `Image: ${alt}` : '';
+        return worthReading(alt) && !img.closest('figcaption') && !besideText(img) ? `Image: ${alt}` : '';
     };
     // Footnote markers, which ArticleSpeech leaves out: a superscript holding just a number, letter or symbol,
     // unless it follows a digit as an exponent would, or an in-page link holding just a number or symbol.
@@ -41,8 +41,8 @@ window.reedNarration = (() => {
         return /^\[?(\d{1,3}|[*†‡§]{1,3}|↩[︎️]?)\]?$/u.test(text);
     };
     const markers = 'sup, a[href^="#"]';
-    // References and citations, which ArticleSpeech leaves out too.
-    const references = 'section[role="doc-bibliography"], span[role="doc-biblioref"]';
+    const unspoken = 'section[role="doc-bibliography"], span[role="doc-biblioref"], figure.equation, '
+        + 'pre:not([role="paragraph"]), table, svg, script, style, span.missing-image';
     const inFootnote = node => {
         for (let element = node.parentElement.closest(markers); element; element = element.parentElement?.closest(markers)) {
             if (isFootnote(element)) return true;
@@ -52,7 +52,7 @@ window.reedNarration = (() => {
     // The text nodes, formulas and pictures narration reads within `element`, in order.
     const spokenParts = element => {
         const walker = document.createTreeWalker(element, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT, {
-            acceptNode: node => node.nodeType === Node.ELEMENT_NODE && node.matches(references) ? NodeFilter.FILTER_REJECT
+            acceptNode: node => node.nodeType === Node.ELEMENT_NODE && node.matches(unspoken) ? NodeFilter.FILTER_REJECT
                 : node.localName === 'math' || (node.localName === 'img' && imageText(node))
                 || (node.nodeType === Node.TEXT_NODE && !node.parentElement.closest('math') && !inFootnote(node))
                 ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_SKIP
@@ -62,6 +62,19 @@ window.reedNarration = (() => {
         return parts;
     };
     const partText = part => part.nodeType === Node.TEXT_NODE ? part.data : part.localName === 'img' ? imageText(part) : formulaText(part);
+    // A caption can repeat the alt text or a panel's caption verbatim. Only match the one read aloud.
+    const captioned = new Set();
+    for (const caption of document.querySelectorAll('figure figcaption')) {
+        if (spokenParts(caption).some(part => /[\p{L}\p{N}]/u.test(partText(part)))) captioned.add(caption.closest('figure'));
+    }
+    const readInFigure = part => {
+        const figure = part.parentElement.closest('figure');
+        if (!figure) return true;
+        for (let outer = figure.parentElement.closest('figure'); outer; outer = outer.parentElement.closest('figure')) {
+            if (captioned.has(outer)) return false;
+        }
+        return captioned.has(figure) ? !!part.parentElement.closest('figcaption') : part.localName === 'img';
+    };
     const style = document.createElement('style');
     style.textContent = `
         :root { --narrating: color-mix(in srgb, var(--accent) 9%, transparent); }
@@ -103,6 +116,7 @@ window.reedNarration = (() => {
         // The part holding each character, and the span of characters each block holds.
         const owners = [], spans = new Map();
         for (const part of spokenParts(document.body)) {
+            if (!readInFigure(part)) continue;
             const start = text.length;
             text += squash(partText(part));
             if (text.length === start) continue;

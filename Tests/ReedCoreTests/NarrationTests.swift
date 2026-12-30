@@ -42,6 +42,25 @@ import WebKit
     #expect(found as? [String] == ["H1:T", "P:and more.", "IMG:A barn", "P:Look  here now", "IMG:A diagram", "DIV:and more.", "P:After"])
 }
 
+@Test @MainActor func narrationHighlightsTheCaptionEvenWhenItRepeatsTheAltText() async throws {
+    let body = """
+        <figure><img alt="A barn"><figcaption>A barn</figcaption></figure>
+        <figure><figure><img alt="A field"><figcaption id="panel">A field</figcaption></figure>
+        <figcaption id="overall">A field</figcaption></figure>
+        <figure><img alt="Snow"><figcaption><sup>1</sup></figcaption></figure>
+        """
+    let page = try await LoadedPage(html: "<html><head></head><body><main>\(body)</main></body></html>")
+    _ = try await page.view.callAsyncJavaScript(try BundledResource.text("ReaderNarration", extension: "js") + "\nreturn true;",
+                                                contentWorld: .page)
+    let passages = ArticleSpeech.passages(title: "T", html: body).dropFirst().map(ArticleSpeech.sentences(in:))
+    let found = try await page.view.callAsyncJavaScript("""
+        reedNarration.setPassages(passages);
+        reedNarration.show(0, 0);
+        return [...reedNarration.elements.map(element => element?.id || element?.tagName), document.querySelector('.reed-sentence')?.textContent].join();
+        """, arguments: ["passages": passages], contentWorld: .page)
+    #expect(found as? String == "FIGCAPTION,overall,IMG,A barn")
+}
+
 @Test @MainActor func narrationFindsHeadingsRepeatingTheTextBefore() async throws {
     let page = try await LoadedPage(html: """
         <html><head></head><body><main><p>The first is <em>interacting</em>. Then more.</p><h4>interacting</h4><p>After</p></main></body></html>

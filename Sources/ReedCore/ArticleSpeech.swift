@@ -6,7 +6,7 @@ public enum ArticleSpeech {
     /// Code, tables, drawings and equations are left out, since they don't make sense spoken. Preformatted text marked as
     /// a paragraph, like a poem, is read a line at a time. A picture standing on its own
     /// is its own passage, read by its alt text; one beside text is left out, so it doesn't break up the sentence.
-    /// The rest of a figure, like its caption, is left out, as are a paper's list of references and its citations in brackets.
+    /// A figure's caption takes precedence over its pictures. A paper's references and citations in brackets are left out.
     public static func passages(title: String, html: String) -> [String] {
         let body = ArticleHTML.main(of: html)
         let unspoken = #/<(pre|table|svg|script|style)\b.*?</\1\s*>|<span class="missing-image">.*?</span>|<figure class="equation">.*?</figure\s*>/#
@@ -14,18 +14,54 @@ public enum ArticleSpeech {
         let verse = #/<pre\b[^>]*\brole="paragraph"[^>]*>(.*?)</pre\s*>/#.dotMatchesNewlines().ignoresCase()
         let references = #/<section\b[^>]*\brole="doc-bibliography"[^>]*>.*?</section\s*>/#.dotMatchesNewlines().ignoresCase()
         let citation = #/(?:\s|&nbsp;)*<span\b[^>]*\brole="doc-biblioref"[^>]*>.*?</span\s*>/#.dotMatchesNewlines().ignoresCase()
-        let figure = #/<figure\b[^>]*>(.*?)</figure\s*>/#.dotMatchesNewlines().ignoresCase()
         let block = #/</?(?:p|div|h[1-6]|li|ul|ol|dl|dt|dd|blockquote|section|article|header|footer|aside|hr)\b[^>]*>|<br\s*/?>/#
             .ignoresCase()
         // Source line breaks fall inside paragraphs, so blocks are separated with a character HTML text never contains.
-        let blocks = String(body).replacing(references, with: "\u{1}").replacing(citation, with: "")
+        let readable = String(body).replacing(references, with: "\u{1}").replacing(citation, with: "")
             .replacing(footnoteMarker()) { $0.1.isEmpty || !$0.2.hasPrefix("<sup") ? String($0.1) : String($0.0) }
             .replacing(verse) { "\u{1}" + $0.output.1.replacing(#/\R/#, with: "\u{1}") + "\u{1}" }
             .replacing(unspoken, with: "\u{1}")
-            .replacing(figure) { "\u{1}" + $0.output.1.matches(of: ArticleHTML.imageTag()).map { "\($0.output)\u{1}" }.joined() }
-            .replacing(block, with: "\u{1}").split(separator: "\u{1}")
+        let blocks = readingFigures(in: readable).replacing(block, with: "\u{1}").split(separator: "\u{1}")
         return ([title] + blocks.flatMap { spoken(block: String($0)) })
             .filter { $0.contains { $0.isLetter || $0.isNumber } }
+    }
+
+    /// Keep a figure's readable caption, otherwise its pictures and subfigures in order. A paper may nest
+    /// several panels inside a figure and give the whole group a caption after the last panel.
+    private static func readingFigures(in html: String) -> String {
+        struct Figure {
+            var caption = ""
+            var fallback = ""
+        }
+        let tag = #/<(?<closing>/?)figure\b[^>]*>|<figcaption\b(?:"[^"]*"|'[^']*'|[^"'>])*>(?<caption>.*?)</figcaption\s*>/#
+            .dotMatchesNewlines().ignoresCase()
+        var stack: [Figure] = []
+        var result = "", start = html.startIndex
+        for match in html.matches(of: tag) {
+            let before = html[start..<match.range.lowerBound]
+            start = match.range.upperBound
+            if stack.isEmpty {
+                result += before
+            } else {
+                for image in before.matches(of: ArticleHTML.imageTag()) {
+                    stack[stack.count - 1].fallback += "\(image.output)\u{1}"
+                }
+            }
+            if let caption = match.caption {
+                guard !stack.isEmpty else { result += match.0; continue }
+                let text = String(caption).replacing(ArticleHTML.imageTag(), with: "")
+                if ArticleText.plain(text).contains(where: { $0.isLetter || $0.isNumber }) {
+                    stack[stack.count - 1].caption += text + "\u{1}"
+                }
+            } else if match.closing == "" {
+                stack.append(Figure())
+            } else if let figure = stack.popLast() {
+                let content = figure.caption.isEmpty ? figure.fallback : figure.caption
+                if stack.isEmpty { result += "\u{1}" + content }
+                else { stack[stack.count - 1].fallback += content }
+            }
+        }
+        return result + html[start...]
     }
 
     /// A footnote marker, with the digit before it if there is one: a superscript holding just a number, letter or symbol,
