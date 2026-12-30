@@ -10,9 +10,9 @@ DEVICE_APP := $(DERIVED)/Build/Products/Debug-iphoneos/Reed.app
 
 # Paired phones, one identifier per line. devicectl lists simulators too,
 # and suffixes each identifier with its kind, e.g. "<udid> (UDID)".
-device_filter = Reality != 'simulated'$(if $(DEVICE), AND Name == '$(DEVICE)')
+device_filter = Fidelity == 'physical'$(if $(DEVICE), AND Name == '$(DEVICE)')
 list_devices = xcrun devicectl list devices --hide-headers --hide-default-columns --filter "$(device_filter)"
-device_ids = $(shell $(list_devices) --columns Identifier 2>/dev/null | awk '{print $$1}')
+device_ids = $(shell $(list_devices) --columns Identifier | awk '{print $$1}')
 device_id = $(firstword $(device_ids))
 
 .DEFAULT_GOAL := help
