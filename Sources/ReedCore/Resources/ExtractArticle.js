@@ -25,6 +25,8 @@ for (const img of doc.querySelectorAll("img")) {
         if (chosen) img.setAttribute("src", chosen);
     }
 }
+// Substack heads its preformatted text, like poems, with a note to the author that its stylesheet hides.
+doc.querySelectorAll(".preformatted-block > label.hide-text").forEach(label => label.remove());
 // Older ways of marking monospaced text become code, which the reader keeps.
 for (const node of doc.querySelectorAll("tt, kbd, samp")) {
     const code = doc.createElement("code");

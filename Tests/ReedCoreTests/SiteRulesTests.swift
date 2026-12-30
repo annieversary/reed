@@ -205,6 +205,18 @@ private let arxivAbstract = """
     #expect(article.images.isEmpty)
 }
 
+@Test @MainActor func substackPreformattedTextLosesItsHiddenLabel() async throws {
+    let paragraph = "<p>Sprockets turn into gears under mild conditions, quickly and quietly, for anyone who needs gears.</p>"
+    let poem = """
+    <div class="preformatted-block" data-component-name="PreformattedTextBlockToDOM"><label class="hide-text" contenteditable="false">\
+    Text within this block will maintain its original spacing when published</label><pre class="text">O sprocket,
+        turn</pre></div>
+    """
+    let article = try await extract("<html><body><article>\(paragraph)\(paragraph)\(poem)\(paragraph)</article></body></html>", url: "https://example.substack.com/p/gears")
+    #expect(!article.html.contains("original spacing"))
+    #expect(article.html.contains("O sprocket,\n    turn</pre>"))
+}
+
 @Test @MainActor func headingSharedAsTitleWinsOverSchemaHeadline() async throws {
     let paragraph = "<p>Sprockets turn into gears under mild conditions, quickly and quietly, for anyone who needs gears.</p>"
     let html = """
