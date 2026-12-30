@@ -1234,6 +1234,24 @@
 			<key>fileRef</key>
 			<string>9D2E2B7CA19A35EE97C07AC9</string>
 		</dict>
+		<key>28C5464547EA77001EDFA88D</key>
+		<dict>
+			<key>isa</key>
+			<string>PBXFileReference</string>
+			<key>path</key>
+			<string>Sources/ReedCore/Resources/ReaderFind.js</string>
+			<key>sourceTree</key>
+			<string>SOURCE_ROOT</string>
+			<key>lastKnownFileType</key>
+			<string>text</string>
+		</dict>
+		<key>7A8296CB8537ED674A4C219D</key>
+		<dict>
+			<key>isa</key>
+			<string>PBXBuildFile</string>
+			<key>fileRef</key>
+			<string>28C5464547EA77001EDFA88D</string>
+		</dict>
 		<key>994CEE9615F1AD9731B18FE4</key>
 		<dict>
 			<key>isa</key>
@@ -1711,6 +1729,7 @@
 				<string>794BE653DD175AFB4AD9B138</string>
 				<string>FFB1874159FDB2BF33BC92F7</string>
 				<string>9D2E2B7CA19A35EE97C07AC9</string>
+				<string>28C5464547EA77001EDFA88D</string>
 				<string>994CEE9615F1AD9731B18FE4</string>
 				<string>73A6D04AC98AF842E5B3C0EB</string>
 				<string>6FA398BE76EC039DB7E4A940</string>
@@ -1862,6 +1881,7 @@
 				<string>4A73C7488519AA95EFE0670F</string>
 				<string>443B3678810B6A49936EC397</string>
 				<string>60DC862BCF8D0BD0A6CEB302</string>
+				<string>7A8296CB8537ED674A4C219D</string>
 				<string>1A6D98B2F4C34A40A4532C70</string>
 				<string>A25A04C3EF4546B5BDF87818</string>
 				<string>AF5669E186A5DDE2758266AA</string>

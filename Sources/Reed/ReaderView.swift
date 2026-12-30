@@ -7,6 +7,7 @@ import ReedCore
 struct ReaderView: View {
     let library: Library
     let readable: any Readable
+    var searchHit: SearchHit?
     /// An element to open at, by ID, as when following a link from another chapter.
     var anchor: String?
     /// Opens another chapter of the book, at an element if given.
@@ -23,6 +24,9 @@ struct ReaderView: View {
     @State private var passages: [[String]]?
     @State private var reader = ReaderProxy()
     @State private var headings: [ArticleHeading] = []
+    @State private var find: ReaderFind?
+    @State private var findResult: (index: Int, count: Int)?
+    @FocusState private var findFocused: Bool
     @State private var position = ReadingPosition()
     @State private var notes: ReadableNotes?
     @State private var notesOpen = false
@@ -54,6 +58,10 @@ struct ReaderView: View {
             Divider()
             #endif
             if let url = library.contentURL(for: readable) {
+                if let find {
+                    findBar(find.query)
+                    Divider()
+                }
                 if let article, isSaving {
                     HStack(spacing: 8) {
                         ProgressView().controlSize(.small)
@@ -82,7 +90,8 @@ struct ReaderView: View {
                 }
                 OfflineWebView(url: url, fontSize: fontSize, progress: readable.progress, anchor: anchor, passages: passages,
                                narrating: isNarrating ? NarrationPosition(passage: narrator.current, sentence: narrator.sentence) : nil,
-                               proxy: reader, notes: notes, notesOpen: notesOpen, cards: endCards,
+                               proxy: reader, find: find, onFindResult: { findResult = ($0, $1) },
+                               notes: notes, notesOpen: notesOpen, cards: endCards,
                                onContents: article == nil ? nil : { headings = $0 },
                                isSaved: { savedArticle(at: $0) != nil }, libraryRevision: library.articles.count) { value in
                     position.scrolled(readable.id, to: value) { [library, readable, narrator] in
@@ -115,13 +124,16 @@ struct ReaderView: View {
                 }
                 .id(readable.id.uuidString + (readable.contentVersion ?? "") + (anchor ?? ""))
                 // Text runs under the home indicator, but not under the narration controls.
-                .ignoresSafeArea(edges: narrator.readableID == nil ? .bottom : [])
+                .ignoresSafeArea(edges: narrator.readableID == nil && !findFocused ? .bottom : [])
                 .task(id: url) {
                     let speech = await library.speech(for: readable)
                     notes = speech.map { library.notes(for: readable, speech: $0) }
                     passages = speech?.sentences
                 }
                 .onChange(of: isNarrating) { if !isNarrating { showNarrationReturn(nil) } }
+                #if os(macOS)
+                .onReceive(NotificationCenter.default.publisher(for: .reedFind)) { _ in showFind() }
+                #endif
                 .onDisappear { showNarrationReturn(nil) }
             } else if let article {
                 VStack(spacing: 18) {
@@ -178,7 +190,15 @@ struct ReaderView: View {
             if let chapter { library.open(chapter) }
             if let article { library.open(article) }
         }
-        .onChange(of: readable.id) { position.settle() }
+        .onChange(of: readable.id) { position.settle(); find = nil }
+        .onChange(of: searchHit, initial: true) {
+            if let searchHit {
+                notesOpen = false
+                findFocused = false
+                findResult = nil
+                find = searchHit.find
+            }
+        }
         .onDisappear {
             position.settle()
             library.save()
@@ -186,6 +206,62 @@ struct ReaderView: View {
     }
 
     private static let commentsCard = "comments"
+
+    private func showFind() {
+        notesOpen = false
+        if find != nil {
+            findFocused = true
+        } else {
+            findResult = nil
+            find = ReaderFind(query: "", index: 0)
+        }
+    }
+
+    private func moveMatch(_ step: Int) {
+        guard let result = findResult, result.count > 0 else { return }
+        let index = find?.index ?? result.index
+        find?.index = (index + step + result.count) % result.count
+    }
+
+    private func findBar(_ query: String) -> some View {
+        HStack(spacing: 10) {
+            HStack(spacing: 6) {
+                Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                TextField("Find", text: Binding(get: { query }, set: {
+                    // AppKit also writes the field's unchanged value when submitting it.
+                    guard let previous = find?.query, previous != $0 else { return }
+                    findResult = nil
+                    find = ReaderFind(query: $0, index: 0)
+                }))
+                .textFieldStyle(.plain).focused($findFocused)
+                .autocorrectionDisabled()
+                #if os(iOS)
+                .textInputAutocapitalization(.never).submitLabel(.search)
+                #endif
+                .onSubmit { moveMatch(1) }
+                if let result = findResult, !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    Text(result.count == 0 ? "No matches" : "\(result.index + 1) of \(result.count)")
+                        .font(.caption).monospacedDigit().foregroundStyle(.secondary).fixedSize()
+                }
+            }
+            .padding(8).background(ReedStyle.warm, in: RoundedRectangle(cornerRadius: 8))
+            Group {
+                Button("Previous match", systemImage: "chevron.up") { moveMatch(-1) }
+                    .keyboardShortcut("g", modifiers: [.command, .shift])
+                Button("Next match", systemImage: "chevron.down") { moveMatch(1) }
+                    .keyboardShortcut("g")
+            }
+            .labelStyle(.iconOnly).disabled((findResult?.count ?? 0) == 0)
+            Button("Done") { find = nil }
+        }
+        .buttonStyle(.borderless)
+        .padding(.horizontal, 16).padding(.vertical, 8)
+        // Keep the keyboard out of the way when arriving from library search.
+        .onAppear { if find?.snippet == nil { findFocused = true } }
+        #if os(macOS)
+        .onExitCommand { find = nil }
+        #endif
+    }
 
     /// The saved article a link leads to, other than this one.
     private func savedArticle(at link: URL) -> Article? {
@@ -262,6 +338,9 @@ struct ReaderView: View {
                 undo.toggleRead(readable, in: library)
             }
             #if os(iOS)
+            if library.contentURL(for: readable) != nil {
+                Button("Find", systemImage: "magnifyingglass", action: showFind)
+            }
             ControlGroup { textSizeButtons }.menuActionDismissBehavior(.disabled)
             #else
             Menu("Text Size", systemImage: "textformat.size") { textSizeButtons }

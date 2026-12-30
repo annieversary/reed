@@ -331,8 +331,9 @@ window.reedNarration = (() => {
             if (view.mode === 'following') scrollToCurrent(false);
             else setView(scrolledView(view.at));
             window.reedNotes?.refresh();
+            window.reedFind?.refresh();
         },
-        // A jump to a section is like scrolling away by hand.
+        // Jumping to a section or search match is like scrolling away by hand.
         detach() {
             if (view.mode !== 'idle') setView(scrolledView(Date.now()));
         },
@@ -351,6 +352,7 @@ window.reedNarration = (() => {
             currentSentence = null;
             setView({mode: 'idle'});
             window.reedNotes?.refresh();
+            window.reedFind?.refresh();
         },
     };
 })();

@@ -8,6 +8,7 @@ A native SwiftUI read-later app for Mac and iOS. Save articles, PDFs, EPUBs and 
 
 - Save from a pasted URL, the share sheet, or by opening a PDF/EPUB with Reed. Extraction uses Mozilla Readability and DOMPurify; JavaScript-built pages are rendered once in a throwaway web view.
 - Offline reader with notes in the margin, reading position, full-text search, favorites and finished marks.
+- Opening a search result takes you to the highlighted passage with Find filled in. Use the arrows to move between matches. To start a new search in an article or chapter, press ⌘F on Mac or choose Find from the reader menu on iOS.
 - Front pages for Hacker News, Lobste.rs, Substack and Wikipedia, plus RSS/Atom feeds, downloaded ahead and kept out of the library until saved. Comments from HN, Lobste.rs and Substack alongside articles.
 - PDFs reflowed into paragraphs (figures, tables and equations cropped from the page); EPUBs on a shelf of their own, read a chapter at a time.
 - On-device narration with [Kokoro-82M](https://huggingface.co/hexgrad/Kokoro-82M) via [FluidAudio](https://github.com/FluidInference/FluidAudio). The model (~120 MB) downloads on first use, then works offline.

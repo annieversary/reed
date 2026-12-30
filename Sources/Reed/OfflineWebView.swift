@@ -62,6 +62,21 @@ enum NarrationDirection: String {
     case up, down
 }
 
+struct SearchHit: Equatable {
+    let article: UUID
+    let find: ReaderFind
+}
+
+struct ReaderFind: Equatable {
+    let query: String
+    /// Nil for a literal Find, empty for a library result that matched only the header.
+    var snippet: String?
+    /// Until the reader chooses a match, WebKit picks the one in the search excerpt.
+    var index: Int?
+    /// Reopening the same result should return to its excerpt.
+    let id = UUID()
+}
+
 /// What the page has been sent, so each change is sent once, and only once the page can take it.
 enum PageState {
     /// Loading, from the start or again after its process ended; nothing has been sent to it.
@@ -71,6 +86,7 @@ enum PageState {
 
 /// What a loaded page has been sent.
 struct PageShown {
+    var find: ReaderFind?
     var fontSize: Double?
     var cards: [EndCard]?
     /// The library's revision when links to saved articles were last marked.
@@ -97,6 +113,8 @@ struct PageText {
     /// What's being read aloud, if this article is being narrated.
     var narrating: NarrationPosition?
     var proxy: ReaderProxy?
+    var find: ReaderFind?
+    var onFindResult: (Int, Int) -> Void = { _, _ in }
     /// The notes on the article and beside its sentences, once loaded.
     var notes: ReadableNotes?
     var notesOpen = false
@@ -152,6 +170,7 @@ struct PageText {
             configuration.userContentController.addUserScript(Self.userScript("reedProgress.restore(\(min(max(progress, 0), 1)));"))
         }
         configuration.userContentController.addUserScript(Self.userScript(Self.script("ReaderNarration")))
+        configuration.userContentController.addUserScript(Self.userScript(Self.script("ReaderFind")))
         configuration.userContentController.add(coordinator, contentWorld: .defaultClient, name: "narrationJump")
         configuration.userContentController.add(coordinator, contentWorld: .defaultClient, name: "narrationAway")
         configuration.userContentController.addUserScript(Self.userScript(Self.script("ReaderNotes")))
@@ -260,6 +279,21 @@ struct PageText {
                     webView.evaluateJavaScript("reedNotes.setOpen(\(parent.notesOpen))", in: nil, in: .defaultClient) { _ in }
                 }
                 shown.text = text
+            }
+            if shown.find != parent.find {
+                shown.find = parent.find
+                if let find = parent.find {
+                    let arguments: [String: Any] = ["query": find.query, "index": find.index ?? NSNull(), "snippet": find.snippet ?? NSNull()]
+                    webView.callAsyncJavaScript("return reedFind.find(query, index, snippet)", arguments: arguments,
+                                                in: nil, in: .defaultClient) { [weak self] result in
+                        guard let self, parent.find == find,
+                              case .success(let match as [String: Int]) = result,
+                              let index = match["index"], let count = match["count"] else { return }
+                        parent.onFindResult(index, count)
+                    }
+                } else {
+                    webView.evaluateJavaScript("reedFind.find('', 0)", in: nil, in: .defaultClient) { _ in }
+                }
             }
             page = .loaded(shown)
         }

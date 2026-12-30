@@ -59,7 +59,8 @@ struct LibraryView: View {
     @State private var bookPath: [BookPage] = []
     @State private var bookToDelete: Book?
     @State private var query = ""
-    @State private var matches: [SearchIndex.Match] = []
+    @State private var results: (query: String, matches: [SearchIndex.Match]) = ("", [])
+    @State private var searchHit: SearchHit?
     @State private var showingAdd = false
     @State private var showingSettings = false
     @State private var undo = UndoToast()
@@ -93,7 +94,7 @@ struct LibraryView: View {
             candidates = library.articles
         } else {
             let byID = Dictionary(uniqueKeysWithValues: library.articles.map { ($0.id, $0) })
-            candidates = matches.compactMap { byID[$0.id] }
+            candidates = results.matches.compactMap { byID[$0.id] }
         }
         return candidates.filter { (filter ?? .all).includes($0) || lingering.contains($0.id) }
     }
@@ -208,11 +209,22 @@ struct LibraryView: View {
     private func openNext() {
         guard let next = library.articles.first(where: { $0.id == nextID }) else { return }
         if let series = library.series(of: next) { expandedSeries.insert(series.id) }
-        selectedID = next.id
+        selectResult(next.id)
+    }
+
+    // Capture the query that produced the displayed row. Editing the library search while reading
+    // shouldn't move the page, nor should opening a saved link or returning to narration.
+    private func selectResult(_ id: UUID?) {
+        if let id, !query.isEmpty, let match = results.matches.first(where: { $0.id == id }) {
+            searchHit = SearchHit(article: id, find: ReaderFind(query: results.query, snippet: match.snippet ?? ""))
+        } else {
+            searchHit = nil
+        }
+        selectedID = id
     }
 
     private var snippets: [UUID: String] {
-        query.isEmpty ? [:] : Dictionary(matches.compactMap { match in match.snippet.map { (match.id, $0) } }) { first, _ in first }
+        query.isEmpty ? [:] : Dictionary(results.matches.compactMap { match in match.snippet.map { (match.id, $0) } }) { first, _ in first }
     }
 
     private struct Search: Equatable {
@@ -275,7 +287,8 @@ struct LibraryView: View {
                         bookPlaceholder
                     }
                 } else if let article = selectedArticle {
-                    ReaderView(library: library, readable: article, next: library.articles.first { $0.id == nextID }, onOpenNext: openNext)
+                    ReaderView(library: library, readable: article, searchHit: searchHit?.article == article.id ? searchHit : nil,
+                               next: library.articles.first { $0.id == nextID }, onOpenNext: openNext)
                         .id(article.id)
                 } else {
                     readerPlaceholder
@@ -318,6 +331,7 @@ struct LibraryView: View {
             if columnsStack, item == nil { selectedID = nil }
         }
         .onChange(of: selectedID) { _, id in
+            if searchHit?.article != id { searchHit = nil }
             if let id, library.articles.contains(where: { $0.id == id }) { lastOpenedID = id.uuidString }
         }
         .onChange(of: [selectedID, narrator.readableID], initial: true) { _, ids in library.retained = Set(ids.compactMap { $0 }) }
@@ -442,7 +456,7 @@ struct LibraryView: View {
                 searchField
             }
             #endif
-            List(selection: $selectedID) {
+            List(selection: Binding(get: { selectedID }, set: selectResult)) {
                 #if os(iOS)
                 Fading(hidden: $searchTucked) { searchField }
                     .padding(.horizontal, 20).padding(.bottom, 8)
@@ -459,7 +473,7 @@ struct LibraryView: View {
                 ForEach(entries) { entry in
                     switch entry {
                     case .article(let article):
-                        actionable(ArticleRow(article: article, snippet: snippets[article.id]), for: article,
+                        actionable(articleRow(article, snippet: snippets[article.id]), for: article,
                                    insets: EdgeInsets(top: 4, leading: 12, bottom: 4, trailing: 12))
                     case .series(let series, let parts):
                         seriesRows(series, parts: parts)
@@ -469,8 +483,9 @@ struct LibraryView: View {
             .listStyle(.plain)
             .onChange(of: membership, lingerOnRemoval)
             .task(id: Search(query: query, revision: library.searchRevision)) {
-                let found = await library.search(query)
-                if !Task.isCancelled { matches = found }
+                let text = query
+                let found = await library.search(text)
+                if !Task.isCancelled { results = (text, found) }
             }
             #if os(iOS)
             .environment(\.defaultMinListRowHeight, 0)
@@ -531,6 +546,17 @@ struct LibraryView: View {
                 }
                 .onMove { library.moveParts(of: series, from: $0, to: $1) }
             }
+        }
+    }
+
+    @ViewBuilder private func articleRow(_ article: Article, snippet: String?) -> some View {
+        let row = ArticleRow(article: article, snippet: snippet)
+        // Clicking an already selected row doesn't change the list selection.
+        if article.id == selectedID, !query.isEmpty {
+            Button { selectResult(article.id) } label: { row.contentShape(Rectangle()) }
+                .buttonStyle(.plain)
+        } else {
+            row
         }
     }
 

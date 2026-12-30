@@ -156,6 +156,11 @@ import ReedCore
         NotificationCenter.default.post(name: .reedAddArticle, object: nil)
     }
 
+    @objc private func findInArticle() {
+        guard window?.isKeyWindow == true else { return }
+        NotificationCenter.default.post(name: .reedFind, object: nil)
+    }
+
     private func installMenus() {
         let menu = NSMenu()
         let appItem = NSMenuItem()
@@ -179,6 +184,8 @@ import ReedCore
         for (title, selector, key) in [("Undo", "undo:", "z"), ("Cut", "cut:", "x"), ("Copy", "copy:", "c"), ("Paste", "paste:", "v"), ("Select All", "selectAll:", "a")] {
             edit.addItem(withTitle: title, action: Selector(selector), keyEquivalent: key)
         }
+        edit.addItem(.separator())
+        edit.addItem(withTitle: "Find…", action: #selector(findInArticle), keyEquivalent: "f").target = self
         editItem.submenu = edit
         menu.addItem(editItem)
         NSApplication.shared.mainMenu = menu
@@ -304,6 +311,7 @@ import ReedCore
 #endif
 
 extension Notification.Name {
+    static let reedFind = Notification.Name("reed.find")
     static let reedAddArticle = Notification.Name("reed.addArticle")
     /// Shows a book, and a chapter of it if given, as an array of their IDs.
     static let reedShowBook = Notification.Name("reed.showBook")
