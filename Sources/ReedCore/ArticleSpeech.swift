@@ -80,7 +80,7 @@ public enum ArticleSpeech {
     /// Plural initialisms ("LLMs", "APIs") are written as possessives, which Kokoro spells out letter by letter,
     /// where it would otherwise sound them out as a word.
     public static func spoken(_ sentence: String) -> String {
-        verbLive(inWords(sentence))
+        adjectiveContent(verbLive(inWords(sentence)))
             .replacing(#/\b([a-z]\d+[a-z]s?)\b/#.ignoresCase()) { numeronyms[$0.1.lowercased()] ?? String($0.0) }
             .replacing(#/\b([CF])[#]/#) { "\($0.1) sharp" }
             .replacing(#/\bC\+\+/#, with: "C plus plus")
@@ -130,6 +130,28 @@ public enum ArticleSpeech {
         "through", "among", "like", "happily", "by", "out", "up", "under", "within", "inside", "outside", "nearby", "apart",
         "next", "where", "for",
     ]
+
+    /// "content" as an adjective or verb ("content with that", "content themselves") written as "kontent":
+    /// Kokoro reads a word the same way wherever it stands, and `pronunciations` has it as the far more common noun.
+    static func adjectiveContent(_ text: String) -> String {
+        text.replacing(#/(?<before>[\w'’]+\s+)?\b(?<word>[Cc]ontent)\b(?!-)(?<after>\s+[\w'’]+)?/#) { match in
+            let before = match.before.map { $0.trimmingCharacters(in: .whitespaces).lowercased().replacing("’", with: "'") } ?? ""
+            let after = match.after.map { $0.trimmingCharacters(in: .whitespaces).lowercased() } ?? ""
+            guard adjectiveContentBefore.contains(before) || verbContentAfter.contains(after)
+                    || beforeEitherContent.contains(before) && adjectiveContentAfter.contains(after) else { return String(match.output.0) }
+            return (match.before.map(String.init) ?? "") + (match.word.first == "C" ? "Kontent" : "kontent") + (match.after.map(String.init) ?? "")
+        }
+    }
+
+    private static let adjectiveContentBefore: Set = [
+        "i'm", "you're", "we're", "they're", "he's", "she's", "am", "feel", "feels", "felt", "feeling", "seem", "seems", "seemed",
+        "perfectly", "quite", "entirely", "remain", "remains", "remained", "heart's", "hearts'",
+    ]
+    /// Words that come before the noun too ("this is content"), so what follows decides.
+    private static let beforeEitherContent: Set = ["is", "are", "was", "were", "be", "been", "being", "not", "isn't", "aren't", "wasn't", "weren't"]
+    private static let adjectiveContentAfter: Set = ["with", "to", "just", "simply", "merely"]
+    /// Not "itself", which mostly follows the noun ("the content itself").
+    private static let verbContentAfter: Set = ["myself", "yourself", "himself", "herself", "oneself", "ourselves", "yourselves", "themselves"]
 
     /// Words abbreviated by their first and last letters around a count of the ones between, said in full.
     private static let numeronyms = [
@@ -453,5 +475,11 @@ public enum ArticleSpeech {
         // "live" and "lives" as verbs (see `verbLive(_:)`)
         "liv": "lˈɪv",
         "livs": "lˈɪvz",
+        // "content" as a noun, and as an adjective or verb (see `adjectiveContent(_:)`)
+        "content": "kˈɑntɛnt",
+        "contents": "kˈɑntɛnts",
+        "kontent": "kəntˈɛnt",
+        // Everyday words
+        "recipes": "ɹˈɛsəpˌiz",
     ]
 }

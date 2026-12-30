@@ -89,8 +89,7 @@ final class Narrator {
                 start(at: current)
             } else {
                 // The old voice's queued audio goes; the new one is made and queued on resuming.
-                epoch += 1
-                player.stop()
+                flush()
                 cancelSynthesis()
                 playback.unqueue()
             }
@@ -390,11 +389,10 @@ final class Narrator {
 
     /// Lets go of what's being read, leaving the engine and audio session as they are for whatever's read next.
     private func reset() {
-        epoch += 1
+        flush()
         cancelSynthesis()
         idleStop?.cancel()
         idleStop = nil
-        player.stop()
         stopTracking()
         readableID = nil
         passages = []
@@ -465,8 +463,7 @@ final class Narrator {
     }
 
     func start(at index: Int, offset: Double = 0, sentence: Int = 0) {
-        epoch += 1
-        player.stop()
+        flush()
         current = index
         scheduled = index - 1
         startFrames = [:]
@@ -500,6 +497,15 @@ final class Narrator {
         scheduleReady()
         generate(from: index)
         updateNowPlaying()
+    }
+
+    /// Drops everything queued, along with the tail of it still inside the effects, which would otherwise be heard
+    /// before whatever plays next.
+    private func flush() {
+        epoch += 1
+        player.stop()
+        timePitch.reset()
+        limiter.reset()
     }
 
     private func activateSession() throws {

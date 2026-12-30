@@ -336,6 +336,15 @@ import Testing
     #expect(ArticleSpeech.spoken("It saved the lives in the town.") == "It saved the lives in the town.")
 }
 
+@Test func contentIsSaidAsTheNounUnlessItMeansSatisfied() {
+    #expect(ArticleSpeech.spoken("Content is king: this is content, the content itself, more content to read and content with images.")
+            == "Content is king: this is content, the content itself, more content to read and content with images.")
+    #expect(ArticleSpeech.spoken("I’m content. She was content with it, not content to wait, and they content themselves with less.")
+            == "I’m kontent. She was kontent with it, not kontent to wait, and they kontent themselves with less.")
+    #expect(ArticleSpeech.spoken("A content-type header, to your heart's content.") == "A content-type header, to your heart's kontent.")
+    #expect(ArticleSpeech.pronunciations["content"] != ArticleSpeech.pronunciations["kontent"])
+}
+
 @Test func numeronymsAreSaidInFull() {
     #expect(ArticleSpeech.spoken("K8s, a11y and i18n, not b2b or x86.") == "Kubernetes, accessibility and internationalization, not b2b or x86.")
 }
