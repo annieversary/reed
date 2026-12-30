@@ -21,6 +21,29 @@ import Testing
     #expect(!PDFText.looksLikeMath("1) 2)") && !PDFText.looksLikeMath("Owner 1's Signature"))
 }
 
+@Test func aPapersReferencesEndAtItsAppendix() {
+    let entries = ["[1] A. One and B. Two. Sprockets. In BMVC, 2011.", "2000.", "[2] C. Three. Gears, part", "S. Four, and T. Five. Caffe: an architecture for",
+                   "fast gears. arXiv:1408.5093, 2014. [3] D. Six. Teeth. 1999.", "[Cao-C] E. Cao. Cogs. 1998."]
+    let paper = ["1 Introduction", "We build on gears [2]."]
+    let appendix = ["A. Further Gears", "In this section we go on.", "Unlike the gears of [2], ours turn.", "They mesh.", "They turn."]
+    #expect(PDFReferences(paper + ["References"] + entries + appendix).range == 2..<9)
+    #expect(PDFReferences(paper + ["7. REFERENCES"] + entries).range == 2..<9)
+    // Without a heading, and without a list.
+    #expect(PDFReferences(paper + entries.filter { $0.hasPrefix("[") } + entries).range == 2..<11)
+    #expect(PDFReferences(["References", "are checked", "in this paper."] + appendix).range.isEmpty)
+}
+
+@Test func citationsInPDFsAreMarkedForNarration() {
+    let references = PDFReferences(["References", "[1] Zeiler, M. (2012). Adadelta.", "[2] J. Duchi. AdaGrad. 2011.", "[3] Sohl-Dickstein, J. 2014.", "[H 1] R. Hamilton. Flows. 1982."])
+    let spoken = { (text: String) in ArticleSpeech.passages(title: "T", html: "<main><p>\(references.html(text))</p></main>").last }
+    #expect(spoken("Gears [1, 3] turn [1–3], as Hamilton [H 1, §4] & others say.") == "Gears turn, as Hamilton & others say.")
+    #expect(spoken("Some (such as [2]) turn.") == "Some (such as) turn.")
+    #expect(spoken("Adadelta (Zeiler, 2012) and more (see Duchi et al., 2011a,b; Sohl-Dickstein & Two 2014).") == "Adadelta and more.")
+    for kept in ["Duchi et al. (2011) say so.", "For x ∈ [1, 2] and = [1, 2] it holds.", "Pick [le] or [0, 1] or [9].", "It ran (June 2011) in Paris (see Figure 2)."] {
+        #expect(spoken(kept) == kept)
+    }
+}
+
 @Test func arxivPapersWithoutHTMLAreReadFromTheirPDF() throws {
     let abstract = try #require(URL(string: "https://arxiv.org/abs/1512.03385"))
     #expect(ArticleDownloader.arxivPDF(for: abstract, extracted: "<h2>Abstract</h2><p>We present</p>")?.absoluteString == "https://arxiv.org/pdf/1512.03385")

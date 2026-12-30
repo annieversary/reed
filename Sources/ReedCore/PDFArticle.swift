@@ -115,6 +115,95 @@ enum PDFText {
     }
 }
 
+// MARK: - References
+
+/// A paper's list of references, found among its paragraphs, and the citations of what it lists.
+struct PDFReferences {
+    /// The paragraphs of the list, with its heading if it has one; empty when there's no list.
+    let range: Range<Int>
+    /// What entries are cited by when that's set in brackets, like "12" or "Cao-C".
+    private var keys: Set<String> = []
+    /// The last number an entry has. Reading the page can lose some of the ones before it.
+    private var lastNumber = 0
+    private var authors: Set<String> = []
+
+    private static let lookahead = 5
+
+    init(_ paragraphs: [String]) {
+        let entries = paragraphs.map(Self.looksLikeEntry)
+        /// How many of the few paragraphs from `index` on look like entries.
+        func following(_ index: Int) -> (entries: Int, of: Int) {
+            let next = entries[min(index, entries.count)...].prefix(Self.lookahead)
+            return (next.filter { $0 }.count, next.count)
+        }
+        let headed = paragraphs.indices.last {
+            let (count, total) = following($0 + 1)
+            return paragraphs[$0].contains(Self.heading) && count * 2 > total
+        }
+        // Some journals run straight into the list, and a heading can be lost in reading the page.
+        let start = headed ?? paragraphs.indices.first {
+            paragraphs[$0].contains(Self.opening) && entries[$0] && following($0).entries >= Self.lookahead - 1
+        }
+        guard let start else { range = 0..<0; return }
+        // The list ends at an appendix's heading. A line of an entry can pass for one, but more entries follow it.
+        let end = paragraphs.indices.dropFirst(start + 1).first {
+            let (count, total) = following($0 + 1)
+            return total > 0 && paragraphs[$0].contains(Self.appendix) && paragraphs[$0].split(separator: " ").count <= 12
+                && !entries[$0] && count * 2 < total && !paragraphs[$0 + 1].contains(Self.continuation)
+        } ?? paragraphs.count
+        range = start..<end
+        let list = paragraphs[range].joined(separator: "\n")
+        keys = Set(list.matches(of: /(?:^|\s)\[([^\[\]]{1,12})\]\s*\p{Lu}/).map { String($0.output.1) })
+        lastNumber = keys.compactMap(Int.init).max() ?? 0
+        authors = Set(list.matches(of: /(\p{Lu}[\p{L}'’\-]+),|\p{Lu}\.[\s\-]?(\p{Lu}[\p{L}'’\-]+)/).compactMap { ($0.output.1 ?? $0.output.2).map(String.init) })
+    }
+
+    private static var heading: some RegexComponent {
+        /^(?:(?:\d+|[IVX]+)\.?\s+)?(?:references(?: and notes| cited)?|bibliography|(?:literature|works) cited)[.:]?$/.ignoresCase()
+    }
+    private static var opening: some RegexComponent { /^\[[^\[\]]{1,12}\]\s*\p{Lu}|^\p{Lu}[\p{L}'’\-]+,\s*\p{Lu}\./ }
+    private static var continuation: some RegexComponent { /^(?:\p{Ll}.*\s|\[[^\[\]]{1,12}\]\s*\p{Lu})/ }
+    private static var appendix: some RegexComponent { /^(?:(?:[A-Z]|\d+|[IVX]+)(?:\.\d+)*\.?\s+\p{Lu}|(?i:appendi|supplement|acknowledg))/ }
+
+    /// Whether a paragraph could be an entry or part of one: it's numbered as one, or gives a year.
+    private static func looksLikeEntry(_ text: String) -> Bool {
+        text.contains(/^\[[^\[\]]{1,12}\]\s*\p{Lu}|\b(?:1[89]|20)\d\d[a-z]?\b/)
+    }
+
+    /// `text` as HTML, with citations in brackets of their own marked for narration to leave out.
+    func html(_ text: String) -> String {
+        guard !range.isEmpty else { return ArticleHTML.escape(text) }
+        var html = "", copied = text.startIndex
+        for match in text.matches(of: /\[([^\[\]]{1,80})\]|\(([^()\[\]]{6,300})\)/) {
+            guard match.output.1.map({ isKeys($0, after: text[..<match.range.lowerBound]) }) ?? match.output.2.map(isAuthors) ?? false else { continue }
+            html += ArticleHTML.escape(String(text[copied..<match.range.lowerBound]))
+                + "<span role=\"doc-biblioref\">\(ArticleHTML.escape(String(match.output.0)))</span>"
+            copied = match.range.upperBound
+        }
+        return html + ArticleHTML.escape(String(text[copied...]))
+    }
+
+    /// Whether brackets hold only the keys of entries, like "3, 14–16", and where in them to look, like "3, §2",
+    /// and don't follow a symbol as an interval would.
+    private func isKeys(_ content: Substring, after before: Substring) -> Bool {
+        if let last = before.last(where: { !$0.isWhitespace }), last.isMathSymbol { return false }
+        let isKey = { (key: String) in keys.contains(key) || Int(key).map { (1...max(lastNumber, 1)).contains($0) && lastNumber > 0 } ?? false }
+        let parts = content.split(separator: /[,;]/).map { $0.trimmingCharacters(in: .whitespaces) }
+        return parts.enumerated().allSatisfy { index, part in
+            isKey(part) || part.split(separator: /\s*[–\-]\s*/).map(String.init).allSatisfy { Int($0) != nil && isKey($0) }
+                || index > 0 && part.contains(/^(?:§|(?:Sec|Ch|Th|Prop|Lemma|Cor|Def|Eq|Fig|App|pp?\.))/)
+        }
+    }
+
+    /// Whether parentheses hold only authors in the list and years, like "Duchi et al., 2011; Zeiler, 2012".
+    private func isAuthors(_ content: Substring) -> Bool {
+        content.split(separator: ";").allSatisfy { part in
+            let name = part.wholeMatch(of: /\s*(?:(?:see|also|e\.g\.|cf\.),?\s+)*(\p{Lu}[\p{L}'’\-]+)[\p{L}\s,.&'’\-]*?\s*(?:1[89]|20)\d\d[a-z]?(?:,\s*(?:(?:1[89]|20)\d\d)?[a-z]?)*\s*/)
+            return name.map { authors.contains(String($0.output.1)) } ?? false
+        }
+    }
+}
+
 // MARK: - Reflow
 
 @available(macOS 26, iOS 26, *)
@@ -694,10 +783,14 @@ final class PDFReflow {
         /// Figures that interrupt an unfinished paragraph, which go after it.
         var deferred: [String] = []
         var words = 0, excerpt: String?
+        /// The blocks that may be part of the list of references, numbered in order as they come up.
+        let isListed = { (block: PDFBlock) in [.body, .heading, .code].contains(block.kind) }
+        let references = PDFReferences(pages.joined().filter(isListed).map(text))
+        var position = 0
         func finished(_ text: String) -> Bool { text.last.map { ".!?:".contains($0) } ?? true }
         func flush() {
             if let text = pending {
-                html.append("<p>\(ArticleHTML.escape(text))</p>")
+                html.append("<p>\(references.html(text))</p>")
                 words += text.split(separator: " ").count
                 if excerpt == nil && text.count > 80 { excerpt = text }
             }
@@ -732,6 +825,13 @@ final class PDFReflow {
         for (index, blocks) in pages.enumerated() {
             for block in blocks {
                 let text = text(block)
+                if isListed(block) {
+                    if !references.range.isEmpty, [references.range.lowerBound, references.range.upperBound].contains(position) {
+                        flush()
+                        html.append(position == references.range.lowerBound ? "<section role=\"doc-bibliography\">" : "</section>")
+                    }
+                    position += 1
+                }
                 switch block.kind {
                 case .furniture, .label: continue
                 case .figure:
@@ -766,11 +866,12 @@ final class PDFReflow {
             }
         }
         flush()
+        if !references.range.isEmpty && references.range.upperBound == position { html.append("</section>") }
         if document.pageCount > pages.count {
             html.append("<p><em>Only the first \(pages.count) of the PDF's \(document.pageCount) pages were saved.</em></p>")
         }
         if !footnotes.isEmpty {
-            html.append("<hr><section class=\"footnotes\">" + footnotes.map { "<p>\(ArticleHTML.escape($0))</p>" }.joined() + "</section>")
+            html.append("<hr><section class=\"footnotes\">" + footnotes.map { "<p>\(references.html($0))</p>" }.joined() + "</section>")
         }
         let attributes = document.documentAttributes ?? [:]
         let titled = (attributes[PDFDocumentAttribute.titleAttribute] as? String).flatMap { name -> String? in
