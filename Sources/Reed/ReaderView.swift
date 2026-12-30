@@ -19,6 +19,7 @@ struct ReaderView: View {
     @Environment(\.openURL) private var openURL
     @Environment(Narrator.self) private var narrator
     @Environment(\.showNarrationReturn) private var showNarrationReturn
+    @Environment(\.showingListeningQueue) private var showingQueue
     @Environment(\.openArticle) private var openArticle
     @Environment(UndoToast.self) private var undo
     @State private var passages: [[String]]?
@@ -328,6 +329,8 @@ struct ReaderView: View {
                 Button(article.isFavorite ? "Remove Favorite" : "Favorite", systemImage: article.isFavorite ? "star.slash" : "star") {
                     library.toggleFavorite(article)
                 }
+                ListeningQueueActions(library: library, article: article)
+                Button("Listening Queue…", systemImage: "list.bullet") { showingQueue.wrappedValue = true }
             } else if let book = chapter?.book {
                 // Books are favorited whole, rather than by chapter.
                 Button(book.isFavorite ? "Remove Book from Favorites" : "Favorite Book", systemImage: book.isFavorite ? "star.slash" : "star") {

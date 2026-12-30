@@ -62,6 +62,7 @@ struct LibraryView: View {
     @State private var results: (query: String, matches: [SearchIndex.Match]) = ("", [])
     @State private var searchHit: SearchHit?
     @State private var showingAdd = false
+    @State private var showingQueue = false
     @State private var showingSettings = false
     @State private var undo = UndoToast()
     @State private var visibility = NavigationSplitViewVisibility.all
@@ -302,6 +303,8 @@ struct LibraryView: View {
             UndoToastView(toast: undo).padding(.bottom, narrator.readableID == nil ? 18 : 80)
         }
         .environment(undo)
+        .environment(\.showingListeningQueue, $showingQueue)
+        .sheet(isPresented: $showingQueue) { ListeningQueueView(library: library) }
         .sheet(isPresented: $showingAdd) {
             AddArticleView { url in
                 let article = try library.add(url)
@@ -336,6 +339,12 @@ struct LibraryView: View {
         }
         .onChange(of: [selectedID, narrator.readableID], initial: true) { _, ids in library.retained = Set(ids.compactMap { $0 }) }
         .onChange(of: narrator.savedVersion) { narrator.followNewVersion() }
+        .onChange(of: narrator.readableID) { old, new in
+            // Follow the queue only while the article it just left is still on screen.
+            if case .books = selection { return }
+            guard let old, old == selectedID, let article = library.articles.first(where: { $0.id == new }) else { return }
+            open(article)
+        }
         .onChange(of: selectedBookID) { bookPath = [] }
         .onChange(of: following, initial: true) { old, new in
             if let next = new.next { nextID = next } else if old.current != new.current { nextID = nil }
@@ -395,7 +404,8 @@ struct LibraryView: View {
     /// doesn't reach into the columns on iOS, which would leave the reader running underneath it.
     @ViewBuilder private func narrationBar(when shown: Bool, narrationReturn: NarrationReturn? = nil) -> some View {
         if shown, narrator.readableID != nil {
-            NarrationBar(narrator: narrator, narrationReturn: narrationReturn, compact: columnsStack, onOpen: openNarrated)
+            NarrationBar(narrator: narrator, queueCount: library.listeningQueue.count,
+                         narrationReturn: narrationReturn, compact: columnsStack, onOpen: openNarrated)
         }
     }
 
@@ -444,6 +454,8 @@ struct LibraryView: View {
         return VStack(spacing: 0) {
             #if os(macOS)
             ColumnHeader(title: (filter ?? .all).rawValue, subtitle: articleCount) {
+                ListeningQueueButton(count: library.listeningQueue.count, inHeader: true)
+                    .buttonStyle(.reedSecondaryIcon).font(.system(size: 15, weight: .medium))
                 sortMenu
                     .labelStyle(.iconOnly).font(.system(size: 15, weight: .medium))
                     .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
@@ -505,6 +517,7 @@ struct LibraryView: View {
             ActivityFooter(library: library)
         }
         .columnTitle((filter ?? .all).rawValue) {
+            ListeningQueueButton(count: library.listeningQueue.count)
             sortMenu
             Button("Save an article", systemImage: "plus") { showingAdd = true }
         }
@@ -550,7 +563,7 @@ struct LibraryView: View {
     }
 
     @ViewBuilder private func articleRow(_ article: Article, snippet: String?) -> some View {
-        let row = ArticleRow(article: article, snippet: snippet)
+        let row = ArticleRow(article: article, snippet: snippet, queued: library.listeningQueue.contains(article))
         // Clicking an already selected row doesn't change the list selection.
         if article.id == selectedID, !query.isEmpty {
             Button { selectResult(article.id) } label: { row.contentShape(Rectangle()) }
@@ -566,6 +579,7 @@ struct LibraryView: View {
             .listLink(value: article.id, insets: insets)
             .articleSwipes(article, library: library) { delete($0) }
             .contextMenu {
+                ListeningQueueActions(library: library, article: article)
                 Button(article.isFavorite ? "Remove Favorite" : "Favorite", systemImage: "star") { library.toggleFavorite(article) }
                 Button(article.isRead ? "Mark Unread" : "Mark Finished", systemImage: "checkmark.circle") { undo.toggleRead(article, in: library) }
                 if article.state == .failed || (article.state == .partial && !article.imageBudgetExhausted) {

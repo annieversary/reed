@@ -96,11 +96,7 @@ extension Library {
     public func moveParts(of series: Series, from offsets: IndexSet, to destination: Int) {
         updateSeries { all in
             guard let index = all.firstIndex(where: { $0.id == series.id }) else { return }
-            let parts = all[index].parts
-            let moved = offsets.map { parts[$0] }
-            var rest = parts.enumerated().filter { !offsets.contains($0.offset) }.map(\.element)
-            rest.insert(contentsOf: moved, at: destination - offsets.count { $0 < destination })
-            all[index].parts = rest
+            all[index].parts.moveItems(from: offsets, to: destination)
         }
     }
 
@@ -126,4 +122,15 @@ extension Library {
     }
 
     static func seriesURL(root: URL) -> URL { root.appendingPathComponent("Series.json") }
+}
+
+extension Array {
+    /// The destination of a list move is measured before the moved rows are taken out.
+    mutating func moveItems(from offsets: IndexSet, to destination: Int) {
+        guard let last = offsets.last, last < count, (0...count).contains(destination) else { return }
+        let moved = offsets.map { self[$0] }
+        var rest = enumerated().filter { !offsets.contains($0.offset) }.map(\.element)
+        rest.insert(contentsOf: moved, at: destination - offsets.count { $0 < destination })
+        self = rest
+    }
 }

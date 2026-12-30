@@ -13,7 +13,7 @@ import ReedCore
         var errorDescription: String? { message }
     }
 
-    static func run(library: Library) async {
+    static func run(library: Library, narrator: Narrator) async {
         let arguments = ProcessInfo.processInfo.arguments
         func argument(_ flag: String) -> String? {
             guard let index = arguments.firstIndex(of: flag), arguments.indices.contains(index + 1) else { return nil }
@@ -60,6 +60,8 @@ import ReedCore
                               "PDF text is reflowed into its heading and paragraphs")
                 }
                 library.toggleFavorite(article)
+                library.enqueue(rendered)
+                library.enqueue(paper)
                 library.updateProgress(article, value: 0.4)
                 library.save()
                 if let file = argument("--smoke-book") {
@@ -72,6 +74,10 @@ import ReedCore
                 }
             } else {
                 try check(library.articles.count == 7, "Library survives a full app restart")
+                try check(library.listeningQueue.map(\.title) == ["Built on arrival", "Reading Papers Offline"],
+                          "The listening queue survives a full app restart")
+                try await checkPlayback(library: library, narrator: narrator)
+                checks.append("Narration resumes each article, advances through the queue and stops")
                 if argument("--smoke-book") != nil {
                     try check(library.books.count == 1 && library.books[0].orderedChapters.first?.isRead == true, "Books and their reading survive a restart")
                 }
@@ -127,6 +133,33 @@ import ReedCore
             catch { NSLog("Smoke report failed: %@", error.localizedDescription) }
         }
         NSApplication.shared.terminate(nil)
+    }
+
+    /// Use the real player without downloading a voice. Only the last passage of each article is cached.
+    private static func checkPlayback(library: Library, narrator: Narrator) async throws {
+        let queued = library.listeningQueue
+        for article in queued {
+            guard let speech = await library.speech(for: article), let last = speech.sentences.last,
+                  let version = article.contentVersion else { throw Failure(message: "Missing queued text") }
+            article.narrationPassage = speech.passages.count - 1
+            let directory = library.storage.audioDirectory(article.id, version: version, voice: narrator.voice)
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            let url = PassageAudio.audioURL(PassageAudio.key(for: last), in: directory)
+            try await PassageAudio.write([Float](repeating: 0, count: 2400), to: url)
+        }
+        narrator.playNextArticle(in: library)
+        narrator.stop()
+        guard library.listeningQueue == queued else { throw Failure(message: "Stopping while opening lost a queued article") }
+        narrator.playNextArticle(in: library)
+        let deadline = ContinuousClock.now + .seconds(10)
+        while (!library.listeningQueue.isEmpty || narrator.readableID != nil) && ContinuousClock.now < deadline {
+            if let error = narrator.errorMessage { throw Failure(message: error) }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        guard narrator.readableID == nil, library.listeningQueue.isEmpty,
+              queued.allSatisfy({ $0.isRead && $0.narrationPassage == nil }) else {
+            throw Failure(message: "Queued playback did not finish")
+        }
     }
 
     /// The window as drawn, which needs no permission to record the screen.

@@ -8,11 +8,16 @@ struct ArticleRow: View {
     let article: Article
     /// The passage that matched a search, shown in place of the excerpt.
     let snippet: String?
+    let queued: Bool
     var body: some View {
         VStack(alignment: .leading, spacing: 9) {
             HStack {
                 Text(article.domain).font(.system(size: 9, weight: .semibold)).tracking(1.1)
                 Spacer()
+                if queued {
+                    Image(systemName: "headphones").font(.system(size: 10))
+                        .accessibilityLabel("In listening queue").help("In listening queue")
+                }
                 if article.isFavorite { Image(systemName: "star.fill").font(.system(size: 9)) }
             }.foregroundStyle(ReedStyle.accent)
             VStack(alignment: .leading, spacing: 4) {

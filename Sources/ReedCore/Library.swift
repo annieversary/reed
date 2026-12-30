@@ -40,6 +40,8 @@ public final class Library {
     public internal(set) var books: [Book] = []
     /// Saved articles grouped into series, in the order they were made.
     public internal(set) var series: [Series] = []
+    /// Saved articles still to be played, in listening order.
+    public internal(set) var listeningQueue: [Article] = []
     /// What's been read, kept after it leaves the library.
     public internal(set) var readingRecords: [ReadingRecord] = []
     /// Advances whenever the search index changes, so searches can be rerun.
@@ -124,6 +126,7 @@ public final class Library {
             series = stored.map { var series = $0; series.parts.removeAll { !saved.contains($0) }; return series }
                 .filter { !$0.parts.isEmpty }
         }
+        restoreListeningQueue()
         syncCache()
         syncSearch()
         removeLeftoverVersions()
@@ -214,7 +217,8 @@ public final class Library {
         guard article.membership.isSaved, let index = articles.firstIndex(where: { $0.id == article.id }) else { return nil }
         let series = series(of: article)
         let removal = Removal(article: article, membership: article.membership, index: index,
-                              series: series, part: series?.parts.firstIndex(of: article.id))
+                              series: series, part: series?.parts.firstIndex(of: article.id),
+                              queueIndex: listeningQueue.firstIndex(of: article))
         pendingRemovals[article.id] = removal.token
         place(article, as: .cached)
         save()
@@ -236,6 +240,7 @@ public final class Library {
 
     /// Sets the article's membership, moving it to the front of the list that holds articles with it.
     func place(_ article: Article, as membership: Membership) {
+        if !membership.isSaved { removeFromListeningQueue(article) }
         article.membership = membership
         articles.removeAll { $0.id == article.id }
         cached.removeAll { $0.id == article.id }
@@ -251,6 +256,7 @@ public final class Library {
         let id = article.id
         container.mainContext.delete(article)
         do { try container.mainContext.save() } catch { errorMessage = error.localizedDescription; return false }
+        removeFromListeningQueue(article)
         articles.removeAll { $0.id == id }
         cached.removeAll { $0.id == id }
         updateSearch { try await $0.remove(id) }

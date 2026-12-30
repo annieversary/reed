@@ -85,7 +85,7 @@ import ReedCore
             Task { @MainActor in
                 #if DEBUG
                 if ProcessInfo.processInfo.arguments.contains("--smoke-test") {
-                    await SmokeTest.run(library: library)
+                    await SmokeTest.run(library: library, narrator: narrator)
                     return
                 }
                 #endif

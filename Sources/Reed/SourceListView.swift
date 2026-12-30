@@ -141,6 +141,9 @@ struct SourceListView: View {
                 }
             }
             .contextMenu {
+                if let article = saved ?? library.cachedArticle(at: item.url) {
+                    ListeningQueueActions(library: library, article: article)
+                }
                 if let saved {
                     Button("Remove from Library", systemImage: "tray.and.arrow.up", role: .destructive) { remove(saved) }
                 } else {

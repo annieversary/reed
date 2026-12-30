@@ -12,6 +12,7 @@ A native SwiftUI read-later app for Mac and iOS. Save articles, PDFs, EPUBs and 
 - Front pages for Hacker News, Lobste.rs, Substack and Wikipedia, plus RSS/Atom feeds, downloaded ahead and kept out of the library until saved. Comments from HN, Lobste.rs and Substack alongside articles.
 - PDFs reflowed into paragraphs (figures, tables and equations cropped from the page); EPUBs on a shelf of their own, read a chapter at a time.
 - On-device narration with [Kokoro-82M](https://huggingface.co/hexgrad/Kokoro-82M) via [FluidAudio](https://github.com/FluidInference/FluidAudio). The model (~120 MB) downloads on first use, then works offline.
+- Choose **Add to Listening Queue** from an article’s menu, then open the list button above the articles or in the player to reorder and play them. Reed resumes each article where you left off and keeps upcoming articles across restarts.
 - Reading statistics, series, and undo for deletes.
 
 ## Build

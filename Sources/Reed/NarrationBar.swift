@@ -3,6 +3,7 @@ import SwiftUI
 /// Controls for the article being read aloud, along the bottom of the window wherever you are in the library.
 struct NarrationBar: View {
     @Bindable var narrator: Narrator
+    let queueCount: Int
     /// Shown just above the controls, so the reader running beneath them can't hide it.
     var narrationReturn: NarrationReturn?
     /// Narrow windows put the title on a row of its own above larger controls.
@@ -13,7 +14,10 @@ struct NarrationBar: View {
         Group {
             if compact {
                 VStack(spacing: 6) {
-                    heading
+                    HStack {
+                        heading
+                        ListeningQueueButton(count: queueCount).frame(width: 36, height: 32)
+                    }
                     HStack(spacing: 0) {
                         speedMenu.frame(maxWidth: .infinity, alignment: .leading)
                         transport.font(.title3)
@@ -30,6 +34,7 @@ struct NarrationBar: View {
                     retryButton
                     transport
                     speedMenu
+                    ListeningQueueButton(count: queueCount)
                     stopButton
                 }
             }

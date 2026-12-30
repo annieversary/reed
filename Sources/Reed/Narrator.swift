@@ -206,21 +206,43 @@ final class Narrator {
             }
             return
         }
+        open(item, from: passage, sentence: sentence, in: library)
+    }
+
+    func playNextArticle(in library: Library) {
+        opening?.cancel()
+        open(nil, from: nil, sentence: 0, in: library)
+    }
+
+    /// A nil request follows the queue. Leave the article in place until it opens, so stopping or
+    /// changing the order while the text loads can't lose an article or start one just removed.
+    private func open(_ requested: (any Readable)?, from passage: Int?, sentence: Int, in library: Library) {
         opening = Task {
-            let speech = await library.speech(for: item)
-            guard !Task.isCancelled else { return }
-            guard let version = item.contentVersion, let speech, !speech.passages.isEmpty else {
-                library.errorMessage = ReedError.damagedArticle.localizedDescription
-                // Nothing is left playing, such as after the chapter before it ended.
-                if !isPlaying { stop() }
+            defer { if !Task.isCancelled { opening = nil } }
+            while !Task.isCancelled, let item = requested ?? library.listeningQueue.first {
+                let version = item.contentVersion
+                let speech = await library.speech(for: item)
+                guard !Task.isCancelled else { return }
+                if requested == nil, library.listeningQueue.first !== item { continue }
+                let artwork = Self.artwork(from: await library.leadImage(for: item))
+                guard !Task.isCancelled else { return }
+                if requested == nil, library.listeningQueue.first !== item { continue }
+                if version != item.contentVersion { continue }
+                guard let version, let speech, !speech.passages.isEmpty else {
+                    library.errorMessage = ReedError.damagedArticle.localizedDescription
+                    if requested == nil, let article = item as? Article {
+                        library.removeFromListeningQueue(article)
+                        continue
+                    }
+                    break
+                }
+                if let article = item as? Article { library.removeFromListeningQueue(article) }
+                load(item, speech: speech, version: version, artwork: artwork, in: library)
+                let resumed = item.narrationPassage.map { ArticleNotes.passage(near: $0, anchor: item.narrationAnchor, in: passages) }
+                start(at: min(max(passage ?? resumed ?? 0, 0), passages.count - 1), sentence: passage == nil ? 0 : sentence)
                 return
             }
-            let artwork = Self.artwork(from: await library.leadImage(for: item))
-            guard !Task.isCancelled else { return }
-            opening = nil
-            load(item, speech: speech, version: version, artwork: artwork, in: library)
-            let resumed = item.narrationPassage.map { ArticleNotes.passage(near: $0, anchor: item.narrationAnchor, in: passages) }
-            start(at: min(max(passage ?? resumed ?? 0, 0), passages.count - 1), sentence: passage == nil ? 0 : sentence)
+            if !Task.isCancelled && !isPlaying { stop() }
         }
     }
 
@@ -692,10 +714,13 @@ final class Narrator {
             item.narrationPassage = nil
             item.narrationAnchor = nil
             library.updateProgress(item, value: 1, listening: true)
-            // A book carries on into its next chapter, keeping the audio session so it can while the phone is locked.
-            if let next = library.next(after: item) {
-                playback = .paused(since: nil, queued: false)
-                stopTracking()
+            // Keep the session active across articles and chapters, even while the phone is locked.
+            playback = .paused(since: nil, queued: false)
+            stopTracking()
+            if item is Article, !library.listeningQueue.isEmpty {
+                updateNowPlaying()
+                playNextArticle(in: library)
+            } else if let next = library.next(after: item) {
                 updateNowPlaying()
                 play(next, from: 0, in: library)
             } else {

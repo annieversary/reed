@@ -6,6 +6,7 @@ public struct PendingDelete {
     let membership: Membership
     /// Where it was in `articles`, to put it back in its place.
     let index: Int
+    let queueIndex: Int?
 }
 
 /// An article taken out of the library but kept cached, to put back where it was.
@@ -16,6 +17,7 @@ public struct Removal {
     let index: Int
     let series: Series?
     let part: Int?
+    let queueIndex: Int?
 }
 
 /// What marking things finished changed, to put it back.
@@ -31,7 +33,8 @@ extension Library {
     /// before then leaves it to be erased on the next launch.
     public func deleteUndoably(_ article: Article) -> PendingDelete? {
         guard article.membership.isSaved, let index = articles.firstIndex(where: { $0.id == article.id }) else { return nil }
-        let pending = PendingDelete(article: article, membership: article.membership, index: index)
+        let pending = PendingDelete(article: article, membership: article.membership, index: index,
+                                    queueIndex: listeningQueue.firstIndex(of: article))
         pendingDeletes.insert(article.id)
         place(article, as: .discarded)
         save()
@@ -43,6 +46,7 @@ extension Library {
         guard pendingDeletes.remove(article.id) != nil, article.membership == .discarded else { return }
         article.membership = pending.membership
         articles.insert(article, at: min(pending.index, articles.count))
+        if let index = pending.queueIndex { enqueue(article, at: index) }
         save()
         // A download that finished during the undo offer skipped indexing the discarded article.
         reindex(article)
@@ -71,6 +75,7 @@ extension Library {
         place(article, as: removal.membership)
         articles.removeAll { $0.id == article.id }
         articles.insert(article, at: min(removal.index, articles.count))
+        if let index = removal.queueIndex { enqueue(article, at: index) }
         save()
         reindex(article)
         if let old = removal.series, let part = removal.part {
