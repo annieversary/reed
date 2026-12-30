@@ -80,7 +80,7 @@ public enum ArticleSpeech {
     /// Plural initialisms ("LLMs", "APIs") are written as possessives, which Kokoro spells out letter by letter,
     /// where it would otherwise sound them out as a word.
     public static func spoken(_ sentence: String) -> String {
-        adjectiveContent(verbLive(inWords(sentence)))
+        nounAffect(verbAbuseAndExcuse(adjectiveContent(verbLive(inWords(sentence)))))
             .replacing(#/\b([a-z]\d+[a-z]s?)\b/#.ignoresCase()) { numeronyms[$0.1.lowercased()] ?? String($0.0) }
             .replacing(#/\b([CF])[#]/#) { "\($0.1) sharp" }
             .replacing(#/\bC\+\+/#, with: "C plus plus")
@@ -152,6 +152,31 @@ public enum ArticleSpeech {
     private static let adjectiveContentAfter: Set = ["with", "to", "just", "simply", "merely"]
     /// Not "itself", which mostly follows the noun ("the content itself").
     private static let verbContentAfter: Set = ["myself", "yourself", "himself", "herself", "oneself", "ourselves", "yourselves", "themselves"]
+
+    /// "abuse" and "excuse" as verbs ("abuse the system", "excuse me") written as "abuze" and "excuze",
+    /// since `pronunciations` has them as the nouns, which end in an "s" sound.
+    static func verbAbuseAndExcuse(_ text: String) -> String {
+        let word = #/(abu|excu)s(es?)/#.ignoresCase()
+        guard text.contains(word) else { return text }
+        let tagger = NLTagger(tagSchemes: [.lexicalClass])
+        tagger.string = text
+        tagger.setLanguage(.english, range: text.startIndex..<text.endIndex)
+        var spoken = "", copied = text.startIndex
+        tagger.enumerateTags(in: text.startIndex..<text.endIndex, unit: .word, scheme: .lexicalClass) { tag, range in
+            if tag == .verb, let match = text[range].wholeMatch(of: word) {
+                spoken += text[copied..<range.lowerBound] + match.output.1 + "z" + match.output.2
+                copied = range.upperBound
+            }
+            return true
+        }
+        return spoken + text[copied...]
+    }
+
+    /// "affect" as the noun for how someone's feelings show ("a flat affect") written as "affekt",
+    /// since `pronunciations` has it as the far more common verb.
+    static func nounAffect(_ text: String) -> String {
+        text.replacing(#/\b((?:an|the|of|my|your|his|her|their|flat|flattened|blunted|positive|negative)\s+aff)ect(s?)\b/#.ignoresCase()) { "\($0.1)ekt\($0.2)" }
+    }
 
     /// Words abbreviated by their first and last letters around a count of the ones between, said in full.
     private static let numeronyms = [
@@ -479,6 +504,20 @@ public enum ArticleSpeech {
         "content": "kˈɑntɛnt",
         "contents": "kˈɑntɛnts",
         "kontent": "kəntˈɛnt",
+        // "abuse" and "excuse" as nouns, and as verbs (see `verbAbuseAndExcuse(_:)`)
+        "abuse": "əbjˈus",
+        "abuses": "əbjˈusᵻz",
+        "abuze": "əbjˈuz",
+        "abuzes": "əbjˈuzᵻz",
+        "excuse": "ɪkskjˈus",
+        "excuses": "ɪkskjˈusᵻz",
+        "excuze": "ɪkskjˈuz",
+        "excuzes": "ɪkskjˈuzᵻz",
+        // "affect" as a verb, and as a noun (see `nounAffect(_:)`)
+        "affect": "əfˈɛkt",
+        "affects": "əfˈɛkts",
+        "affekt": "ˈæfˌɛkt",
+        "affekts": "ˈæfˌɛkts",
         // Everyday words
         "recipes": "ɹˈɛsəpˌiz",
     ]

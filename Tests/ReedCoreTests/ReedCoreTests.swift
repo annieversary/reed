@@ -345,6 +345,19 @@ import Testing
     #expect(ArticleSpeech.pronunciations["content"] != ArticleSpeech.pronunciations["kontent"])
 }
 
+@Test func abuseAndExcuseAreSaidAsNounsOrVerbs() {
+    #expect(ArticleSpeech.spoken("There is no excuse for abuse. Stop making excuses. The system is open to abuse.")
+            == "There is no excuse for abuse. Stop making excuses. The system is open to abuse.")
+    #expect(ArticleSpeech.spoken("Excuse me, is this yours?") == "Excuze me, is this yours?")
+    #expect(ArticleSpeech.spoken("She said he abuses his staff.") == "She said he abuzes his staff.")
+    #expect(ArticleSpeech.spoken("Attackers can abuse this, but that is no excuse.") == "Attackers can abuze this, but that is no excuse.")
+}
+
+@Test func affectIsSaidAsTheVerbUnlessItMeansFeelings() {
+    #expect(ArticleSpeech.spoken("It affects everyone, and tariffs affect prices.") == "It affects everyone, and tariffs affect prices.")
+    #expect(ArticleSpeech.spoken("The patient had a flat affect.") == "The patient had a flat affekt.")
+}
+
 @Test func numeronymsAreSaidInFull() {
     #expect(ArticleSpeech.spoken("K8s, a11y and i18n, not b2b or x86.") == "Kubernetes, accessibility and internationalization, not b2b or x86.")
 }
