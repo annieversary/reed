@@ -62,9 +62,16 @@ struct ReaderView: View {
                 } else if let article, article.state == .partial {
                     HStack {
                         Image(systemName: "photo.badge.exclamationmark")
-                        Text("\(article.missingImageCount) \(article.missingImageCount == 1 ? "image is" : "images are") unavailable.")
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text("\(article.missingImageCount) \(article.missingImageCount == 1 ? "image is" : "images are") unavailable.")
+                            if let summary = article.imageFailureSummary {
+                                Text(summary).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                            }
+                        }
                         Spacer()
-                        Button("Retry") { library.retry(article) }.buttonStyle(.plain).foregroundStyle(ReedStyle.accent)
+                        if !article.imageBudgetExhausted {
+                            Button("Retry") { library.retry(article) }.buttonStyle(.plain).foregroundStyle(ReedStyle.accent)
+                        }
                     }
                     .font(.caption).padding(12).background(.yellow.opacity(0.08))
                 }

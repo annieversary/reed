@@ -158,11 +158,11 @@ public actor ArticleDownloader {
         try await fetch(url, limit: 8 * 1024 * 1024, kind: .resource).0
     }
 
-    public func image(at url: URL) async throws -> Data {
+    public func image(at url: URL, limit: Int = 64 * 1024 * 1024) async throws -> Data {
         // Pictures are fetched beside each other, so one host that doesn't answer is better given up on soon.
         var request = URLRequest(url: url)
         request.timeoutInterval = 15
-        return try await fetch(request, limit: 12 * 1024 * 1024, kind: .image).0
+        return try await fetch(request, limit: limit, kind: .image).0
     }
 
     /// JSON, sent with `cookie` alone when one is given.

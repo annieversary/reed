@@ -83,9 +83,9 @@ private final class StubServer: URLProtocol {
     }
     let directory = try library.storage.createStagingDirectory()
     let page = try #require(URL(string: "https://good.test/story"))
-    let missing = try await library.saveImages(images, pictures: [:], pageURL: page, into: directory) { _ in }
-    #expect(missing.map(\.filename) == images.filter { $0.url.contains("slow") }.map(\.filename))
-    #expect(ImageServer.slowRequests.withLock { $0 } <= Library.imageFetches)
+    let result = try await library.saveImages(images, pageURL: page, into: directory) { _ in }
+    #expect(result.missing(in: images).map(\.filename) == images.filter { $0.url.contains("slow") }.map(\.filename))
+    #expect(ImageServer.slowRequests.withLock { $0 } <= Library.imageFetches + 1)
     for index in stride(from: 0, to: 12, by: 3) {
         #expect(FileManager.default.fileExists(atPath: directory.appendingPathComponent("\(index).png").path))
     }
@@ -103,8 +103,8 @@ private final class StubServer: URLProtocol {
     for (address, count) in [("https://arxiv.org/abs/2511.08544", 47), ("https://good.test/abs/story", 40)] {
         let page = try #require(URL(string: address))
         let directory = try library.storage.createStagingDirectory()
-        let missing = try await library.saveImages(images, pictures: [:], pageURL: page, into: directory) { _ in }
-        #expect(missing.map(\.filename) == images.dropFirst(count).map(\.filename))
+        let result = try await library.saveImages(images, pageURL: page, into: directory) { _ in }
+        #expect(result.missing(in: images).map(\.filename) == images.dropFirst(count).map(\.filename))
         let files = try FileManager.default.contentsOfDirectory(atPath: directory.path)
         #expect(Set(files) == Set(images.prefix(count).map(\.filename)))
     }
@@ -172,12 +172,158 @@ private final class StubServer: URLProtocol {
     #expect(FileManager.default.fileExists(atPath: heardAudio.path))
 }
 
+@MainActor @Test func retryOnlyFetchesMissingImagesAndKeepsThePreviousCopyOnFailure() async throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let config = URLSessionConfiguration.ephemeral
+    config.protocolClasses = [RetryServer.self]
+    let library = try Library(root: root, downloader: ArticleDownloader(session: URLSession(configuration: config)))
+    library.describesImages = false
+    library.siteFeeds["retry.test"] = []
+    let article = try library.add("https://retry.test/story")
+    await library.idle()
+    #expect(article.imageCount == 2 && article.missingImageCount == 1)
+    #expect(article.imageFailureSummary?.contains("HTTP 503") == true)
+    let first = try #require(library.contentURL(for: article))
+    let original = try Data(contentsOf: first)
+    // An older download has no retry plan. A worse refresh must leave it untouched.
+    let plan = first.deletingLastPathComponent().appendingPathComponent("Retry.json")
+    let backup = root.appendingPathComponent("plan")
+    try FileManager.default.moveItem(at: plan, to: backup)
+    RetryServer.state.withLock { $0 = (.refresh, []) }
+    library.retry(article)
+    await library.idle()
+    #expect(library.contentURL(for: article) == first && article.imageCount == 2)
+    #expect(library.errorMessage == ReedError.incompleteRefresh.localizedDescription)
+    library.errorMessage = nil
+    try FileManager.default.moveItem(at: backup, to: plan)
+    // The article and its two good images are no longer available.
+    RetryServer.state.withLock { $0 = (.offline, []) }
+    library.retry(article)
+    await library.idle()
+    #expect(RetryServer.state.withLock { $0.paths } == ["/3.png"])
+    #expect(article.imageCount == 2 && article.missingImageCount == 1)
+    let current = try #require(library.contentURL(for: article))
+    #expect(current == first)
+    #expect(try Data(contentsOf: current) == original)
+    RetryServer.state.withLock { $0 = (.recovered, []) }
+    library.retry(article)
+    await library.idle()
+    #expect(RetryServer.state.withLock { $0.paths } == ["/3.png"])
+    #expect(article.state == .ready && article.imageCount == 3 && article.imageFailureSummary == nil)
+    let complete = try #require(library.contentURL(for: article))
+    for i in 0..<3 {
+        let file = complete.deletingLastPathComponent().appendingPathComponent("image-\(i)")
+        #expect(try Data(contentsOf: file).last == UInt8(i + 1))
+    }
+    // A full refresh with no images available must not replace a good copy either.
+    RetryServer.state.withLock { $0 = (.refresh, []) }
+    library.retry(article)
+    await library.idle()
+    #expect(article.state == .ready && library.contentURL(for: article) == complete)
+    #expect(library.errorMessage == ReedError.incompleteRefresh.localizedDescription)
+}
+
+private final class RetryServer: URLProtocol {
+    enum Phase { case initial, offline, recovered, refresh }
+    static let state = Mutex<(phase: Phase, paths: [String])>((.initial, []))
+
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func startLoading() {
+        let url = request.url!
+        let phase = Self.state.withLock { state in
+            if url.path == "/story" || url.pathExtension == "png" { state.paths.append(url.path) }
+            return state.phase
+        }
+        let image = UInt8(url.deletingPathExtension().lastPathComponent)
+        let ok = switch phase {
+        case .initial: image != 3
+        case .offline: false
+        case .recovered: image == 3
+        case .refresh: image == nil
+        }
+        let response = HTTPURLResponse(url: url, statusCode: ok ? 200 : 503, httpVersion: "HTTP/1.1",
+                                       headerFields: ["Content-Type": image == nil ? "text/html" : "image/png"])!
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        if let image {
+            client?.urlProtocol(self, didLoad: Data([0x89, 0x50, 0x4e, 0x47, image]))
+        } else {
+            let prose = String(repeating: "<p>A study of trees, their leaves and the life of a forest over the last hundred years.</p>", count: 12)
+            let pictures = (1...3).map { "<figure><img src='/\($0).png' alt='Tree \($0)'></figure>" }.joined()
+            client?.urlProtocol(self, didLoad: Data("<html><body><article>\(prose)\(pictures)\(prose)</article></body></html>".utf8))
+        }
+        client?.urlProtocolDidFinishLoading(self)
+    }
+    override func stopLoading() {}
+}
+
+@MainActor @Test func oneTimeoutDoesNotSkipOtherImagesAndTheByteBudgetIsEnforced() async throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let config = URLSessionConfiguration.ephemeral
+    config.protocolClasses = [ImageServer.self]
+    let library = try Library(root: root, downloader: ArticleDownloader(session: URLSession(configuration: config)))
+    let page = try #require(URL(string: "https://good.test/story"))
+    let images = (0..<12).map { i in ExtractedArticle.Image(url: "https://good.test/img\(i)", filename: "img\(i)", alt: "") }
+    let files = try library.storage.createStagingDirectory()
+    let result = try await library.saveImages(images, pageURL: page, into: files) { _ in }
+    #expect(result.failures == ["img0": .timeout])
+    let small = try library.storage.createStagingDirectory()
+    let limited = try await library.saveImages(Array(images.dropFirst()), pageURL: page, into: small, remaining: 6) { _ in }
+    #expect(limited.onlySizeFailures && limited.failures.count == 10 && limited.remaining == 2)
+    #expect(limited.summary?.contains("64 MB") == true)
+}
+
+@MainActor @Test func aRetryGetsPastABatchOfFailedImagesAfterRelaunch() async throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let config = URLSessionConfiguration.ephemeral
+    config.protocolClasses = [ImageServer.self]
+    let downloader = ArticleDownloader(session: URLSession(configuration: config))
+    do {
+        let library = try Library(root: root, downloader: downloader)
+        library.siteFeeds["gallery.test"] = []
+        let article = try library.add("https://gallery.test/story")
+        await library.idle()
+        #expect(article.imageCount == 0 && article.missingImageCount == 41)
+        #expect(article.imageFailureSummary?.contains("batch") == true)
+    }
+    let reopened = try Library(root: root, downloader: downloader)
+    let article = try #require(reopened.articles.first)
+    reopened.retry(article)
+    await reopened.idle()
+    #expect(article.imageCount == 1 && article.missingImageCount == 40)
+    let page = try #require(reopened.contentURL(for: article))
+    let large = page.deletingLastPathComponent().appendingPathComponent("image-40")
+    #expect(try large.resourceValues(forKeys: [.fileSizeKey]).fileSize == 13 * 1024 * 1024)
+}
+
 private final class ImageServer: URLProtocol {
     static let slowRequests = Mutex(0)
 
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
     override func startLoading() {
+        if let url = request.url, url.host == "gallery.test" {
+            let story = url.path == "/story"
+            let ok = story || url.path == "/41.png"
+            let response = HTTPURLResponse(url: url, statusCode: ok ? 200 : 404, httpVersion: "HTTP/1.1",
+                                           headerFields: ["Content-Type": story ? "text/html" : "image/png"])!
+            client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+            if story {
+                let body = (1...41).map { "<p>Here is another tree in the forest.</p><figure><img src='/\($0).png' alt='Tree \($0)'></figure>" }.joined()
+                client?.urlProtocol(self, didLoad: Data("<html><body><article>\(body)</article></body></html>".utf8))
+            } else if ok {
+                client?.urlProtocol(self, didLoad: Data(repeating: 1, count: 13 * 1024 * 1024))
+            }
+            client?.urlProtocolDidFinishLoading(self)
+            return
+        }
+        if request.url?.path == "/img0" {
+            client?.urlProtocol(self, didFailWithError: URLError(.timedOut))
+            return
+        }
         if request.url?.host() == "slow.test" {
             Self.slowRequests.withLock { $0 += 1 }
             DispatchQueue.global().asyncAfter(deadline: .now() + 0.05) { [self] in

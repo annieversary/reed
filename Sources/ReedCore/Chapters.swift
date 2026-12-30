@@ -90,10 +90,14 @@ public struct Chapter: Identifiable, Hashable, Sendable {
 }
 
 public struct ChapterSearch: Sendable {
-    /// Every chapter, in reading order.
+    /// Chapters found so far, in reading order.
     public var chapters: [Chapter]
     /// A name for the serial, from the titles of its pages.
     public var name: String
+    fileprivate var previous: URL?
+    fileprivate var next: URL?
+    fileprivate var seen: Set<URL> = []
+    public var hasMore: Bool { previous != nil || next != nil }
 }
 
 /// Finds every chapter of a serial from one of them: from its contents page when it links to one that lists it,
@@ -108,7 +112,8 @@ public struct ChapterSearch: Sendable {
     public init(fetch: @escaping Fetch) { self.fetch = fetch }
 
     /// `found` hears of the chapters found so far as the links between them are followed.
-    public func chapters(around start: URL, found: ([Chapter]) -> Void) async throws -> ChapterSearch {
+    public func chapters(around start: URL, continuing prior: ChapterSearch? = nil, found: ([Chapter]) -> Void) async throws -> ChapterSearch {
+        if let prior { return try await follow(prior, upTo: prior.chapters.count + Self.limit, found: found) }
         let (fetched, page) = try await fetch(start)
         let url = try ArticleURL.parse(fetched.absoluteString)
         let links = ChapterLinks(page: page, url: url)
@@ -122,25 +127,36 @@ public struct ChapterSearch: Sendable {
                 }
             } catch is CancellationError { throw CancellationError() } catch {}
         }
-        var chapters = [Chapter(url: url, title: page.title)]
-        var seen: Set = [url]
-        found(chapters)
-        for forward in [false, true] {
-            var cursor = forward ? links.next : links.previous
-            while let link = cursor, chapters.count < Self.limit, seen.insert(link).inserted {
+        let search = ChapterSearch(chapters: [Chapter(url: url, title: page.title)], name: page.title,
+                                   previous: links.previous, next: links.next, seen: [start, url])
+        found(search.chapters)
+        return try await follow(search, upTo: Self.limit, found: found)
+    }
+
+    /// Alternate directions so a long run of previous chapters doesn't hide the next one.
+    private func follow(_ initial: ChapterSearch, upTo limit: Int, found: ([Chapter]) -> Void) async throws -> ChapterSearch {
+        var search = initial
+        while search.hasMore && search.chapters.count < limit {
+            for forward in [true, false] where search.chapters.count < limit {
+                let cursor = forward ? \ChapterSearch.next : \ChapterSearch.previous
+                guard let link = search[keyPath: cursor] else { continue }
+                search[keyPath: cursor] = nil
+                guard search.seen.insert(link).inserted else { continue }
                 try Task.checkCancellation()
                 let fetched: (url: URL, page: PageLinks)
-                // A chapter that fails to load ends the search that way, keeping what was found.
-                do { fetched = try await fetch(link) } catch is CancellationError { throw CancellationError() } catch { break }
-                guard let url = try? ArticleURL.parse(fetched.url.absoluteString), url == link || seen.insert(url).inserted else { break }
+                do { fetched = try await fetch(link) } catch is CancellationError { throw CancellationError() } catch { continue }
+                guard let url = try? ArticleURL.parse(fetched.url.absoluteString), url == link || search.seen.insert(url).inserted else { continue }
                 let chapter = Chapter(url: url, title: fetched.page.title)
-                if forward { chapters.append(chapter) } else { chapters.insert(chapter, at: 0) }
-                found(chapters)
-                let around = ChapterLinks(page: fetched.page, url: url)
-                cursor = forward ? around.next : around.previous
+                if forward { search.chapters.append(chapter) } else { search.chapters.insert(chapter, at: 0) }
+                found(search.chapters)
+                let links = ChapterLinks(page: fetched.page, url: url)
+                search[keyPath: cursor] = forward ? links.next : links.previous
             }
         }
-        return ChapterSearch(chapters: chapters, name: Self.name(for: chapters.map(\.title), or: page.title))
+        if let link = search.previous, search.seen.contains(link) { search.previous = nil }
+        if let link = search.next, search.seen.contains(link) { search.next = nil }
+        search.name = Self.name(for: search.chapters.map(\.title), or: initial.name)
+        return search
     }
 
     /// The chapters a contents page lists: its links shaped like the chapter's own, such as `book3.html` for

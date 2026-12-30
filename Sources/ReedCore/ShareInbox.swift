@@ -45,8 +45,19 @@ public struct ShareInbox: Sendable {
         announce()
     }
 
+    struct InvalidPDF: LocalizedError {
+        let name: String
+        var errorDescription: String? { "“\(name)” doesn’t appear to be a PDF." }
+    }
+
     /// Copies the PDF at `file`, which may be gone once the share extension finishes, under `name` or its own.
     public func deposit(pdfAt file: URL, name: String? = nil) throws {
+        // Tell the share sheet before it reports success, even when Reed isn't running.
+        let handle = try FileHandle(forReadingFrom: file)
+        defer { try? handle.close() }
+        guard try handle.read(upToCount: 4) == Data("%PDF".utf8) else {
+            throw InvalidPDF(name: name ?? file.lastPathComponent)
+        }
         try deposit(file, name: name, extension: "pdf")
     }
 
@@ -93,7 +104,7 @@ public struct ShareInbox: Sendable {
         for file in files {
             do { try await take(file, save) } catch {
                 failure = failure ?? error
-                if giveUp(file) {
+                if error is InvalidPDF || giveUp(file) {
                     let failed = directory.appendingPathComponent("Failed", isDirectory: true)
                     try? FileManager.default.createDirectory(at: failed, withIntermediateDirectories: true)
                     try? FileManager.default.moveItem(at: file, to: failed.appendingPathComponent(file.lastPathComponent))

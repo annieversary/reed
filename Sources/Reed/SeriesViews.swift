@@ -191,6 +191,8 @@ struct FindChaptersView: View {
     let start: Article
     @Environment(\.dismiss) private var dismiss
     @State private var chapters: [Chapter] = []
+    @State private var search: ChapterSearch?
+    @State private var batch = 0
     @State private var searching = true
     @State private var chosen: Set<URL> = []
     @State private var name = ""
@@ -216,6 +218,10 @@ struct FindChaptersView: View {
                 .frame(maxHeight: 320)
                 .onChange(of: chapters.count) { if searching, let last = chapters.last { scroller.scrollTo(last.url) } }
             }
+            if !searching, search?.hasMore == true {
+                Button("Find more chapters") { searching = true; batch += 1 }
+                    .font(.callout).foregroundStyle(ReedStyle.accent)
+            }
             if let error { Text(error).font(.caption).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true) }
             HStack {
                 if searching {
@@ -234,7 +240,7 @@ struct FindChaptersView: View {
             }
         }
         .sheetLayout()
-        .task { await find() }
+        .task(id: batch) { await find() }
     }
 
     private var summary: String {
@@ -265,10 +271,12 @@ struct FindChaptersView: View {
 
     private func find() async {
         do {
-            let search = try await library.findChapters(around: start) { chapters = $0 }
-            chapters = search.chapters
-            chosen = Set(unsaved.map(\.url))
-            name = library.series(of: start)?.name ?? search.name
+            let existing = Set(chapters.map(\.url))
+            let result = try await library.findChapters(around: start, continuing: search) { chapters = $0 }
+            chapters = result.chapters
+            chosen.formUnion(Set(unsaved.map(\.url)).subtracting(existing))
+            if search == nil { name = library.series(of: start)?.name ?? result.name }
+            search = result
         } catch is CancellationError {
             return
         } catch {

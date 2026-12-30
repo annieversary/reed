@@ -542,7 +542,7 @@ struct LibraryView: View {
             .contextMenu {
                 Button(article.isFavorite ? "Remove Favorite" : "Favorite", systemImage: "star") { library.toggleFavorite(article) }
                 Button(article.isRead ? "Mark Unread" : "Mark Finished", systemImage: "checkmark.circle") { undo.toggleRead(article, in: library) }
-                if article.state == .failed || article.state == .partial {
+                if article.state == .failed || (article.state == .partial && !article.imageBudgetExhausted) {
                     Button("Retry Download", systemImage: "arrow.clockwise") { library.retry(article) }
                 } else if article.state == .ready {
                     Button("Refresh", systemImage: "arrow.clockwise") { library.retry(article) }

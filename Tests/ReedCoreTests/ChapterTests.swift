@@ -86,6 +86,24 @@ private func contents(_ count: Int, newestFirst: Bool = false) -> PageLinks {
     #expect(partial.chapters.map(\.url.lastPathComponent) == ["ch1.html", "ch2.html", "ch3.html"])
 }
 
+@Test @MainActor func longSerialsCanContinueInBothDirectionsWithoutRefetching() async throws {
+    var pages: [String: PageLinks] = [:]
+    for i in 1...450 { pages[book + "ch\(i).html"] = chapter(i, of: 450, contents: false) }
+    var requests: [URL] = []
+    let search = finder(pages) { requests.append($0) }
+    let start = try #require(URL(string: book + "ch250.html"))
+    let first = try await search.chapters(around: start) { _ in }
+    #expect(first.hasMore && first.chapters.count == ChapterFinder.limit)
+    #expect(first.chapters.contains { $0.url.lastPathComponent == "ch249.html" })
+    #expect(first.chapters.contains { $0.url.lastPathComponent == "ch251.html" })
+    let second = try await search.chapters(around: start, continuing: first) { _ in }
+    #expect(second.hasMore)
+    let all = try await search.chapters(around: start, continuing: second) { _ in }
+    #expect(!all.hasMore)
+    #expect(all.chapters.map(\.url.lastPathComponent) == (1...450).map { "ch\($0).html" })
+    #expect(requests.count == 450)
+}
+
 @Test @MainActor func extractionKeepsTheLinksBetweenChapters() async throws {
     let paragraph = "<p>" + String(repeating: "Caroline typed quickly as she discussed the day's business with the Supreme Being. ", count: 4) + "</p>"
     let html = """

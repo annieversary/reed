@@ -166,9 +166,14 @@ extension Library {
         catch { return nil }
     }
 
-    func readPDF(_ data: Data, url: URL) async throws -> (ExtractedArticle, [String: Data]) {
+    func readPDF(_ data: Data, url: URL, into directory: URL, article: Article) async throws -> ExtractedArticle {
         guard #available(macOS 26, iOS 26, *) else { throw ReedError.pdfNeedsNewerSystem }
-        return try await PDFArticle.extract(data, url: url)
+        return try await PDFArticle.extract(data, url: url, into: directory) { [self] step, count in
+            guard article.membership.isSaved else { return }
+            let action = step < count ? "Reading" : "Formatting"
+            saving = SaveProgress(id: article.id, step: "\(action) page \(step % count + 1) of \(count)…",
+                                  fraction: Double(step) / Double(2 * count))
+        }
     }
 
     func download(_ article: Article) async {
@@ -184,14 +189,32 @@ extension Library {
             saving = nil
             imageActivity = nil
             if let staging { try? FileManager.default.removeItem(at: staging) }
+            if article.membership == .discarded, !pendingDeletes.contains(article.id) { erase(article) }
         }
         do {
+            let directory = try storage.createStagingDirectory()
+            staging = directory
+            var earlier: (html: String, directory: URL)?
+            if let url = contentURL(for: article) {
+                earlier = await Self.read(url).map { (String(decoding: $0, as: UTF8.self), url.deletingLastPathComponent()) }
+            }
+            // A partial save keeps the extraction that assigned the local file names. Never
+            // match images by position across two different versions of the page.
+            var retry: ImageRetry?
+            if article.missingImageCount > 0, let earlier,
+               let data = await Self.read(earlier.directory.appendingPathComponent("Retry.json")) {
+                retry = try? JSONDecoder().decode(ImageRetry.self, from: data)
+            }
             let source = try article.isFile ? nil : ArticleURL.parse(article.originalURL)
             let pageURL: URL
             let extracted: ExtractedArticle
-            // Pictures that came with the article rather than needing a download, by file name.
-            var pictures: [String: Data] = [:]
-            if let source, let video = YouTube.videoID(in: source) {
+            var isPDF = false
+            var reused = ReusedImages()
+            if let retry, let url = article.sourceURL, let earlier {
+                pageURL = url
+                extracted = retry.article
+                reused = try await Self.reuseImages(of: extracted, from: earlier.directory, in: directory)
+            } else if let source, let video = YouTube.videoID(in: source) {
                 report("Fetching the transcript…")
                 extracted = try await YouTube.transcript(of: video, using: downloader)
                 pageURL = YouTube.watchURL(video)
@@ -202,7 +225,8 @@ extension Library {
                 switch try await downloader.document(at: source) {
                 case .pdf(let data, let url):
                     report("Reading the PDF…")
-                    (extracted, pictures) = try await readPDF(data, url: url)
+                    isPDF = true
+                    extracted = try await readPDF(data, url: url, into: directory, article: article)
                     pageURL = url
                 case .page(let page):
                     report("Finding the article…")
@@ -212,8 +236,8 @@ extension Library {
                         report("Fetching the paper…")
                         let pdf = try await downloader.pdf(at: paperURL)
                         report("Reading the PDF…")
-                        let paper: ExtractedArticle
-                        (paper, pictures) = try await readPDF(pdf.data, url: pdf.url)
+                        isPDF = true
+                        let paper = try await readPDF(pdf.data, url: pdf.url, into: directory, article: article)
                         extracted = ExtractedArticle(title: found.title, author: found.author ?? paper.author, publishedAt: found.publishedAt ?? paper.publishedAt,
                                                      excerpt: found.excerpt, html: paper.html, wordCount: paper.wordCount, images: paper.images, page: found.page)
                     } else {
@@ -225,29 +249,52 @@ extension Library {
                 report("Reading the PDF…")
                 guard let url = URL(string: article.originalURL),
                       let data = await Self.read(storage.sharedFileURL(article.id)) else { throw ReedError.damagedArticle }
-                (extracted, pictures) = try await readPDF(data, url: url)
+                isPDF = true
+                extracted = try await readPDF(data, url: url, into: directory, article: article)
                 pageURL = url
             }
-            var earlier: (html: String, directory: URL)?
-            if let version = article.contentVersion {
-                let url = storage.contentURL(article.id, version: version)
-                earlier = await Self.read(url).map { (String(decoding: $0, as: UTF8.self), url.deletingLastPathComponent()) }
+            if earlier == nil, !isPDF {
+                try? await savePreview(of: article, extracted, pageURL: pageURL, pictures: [:])
             }
-            // A first save can be read while its images are fetched; a refresh keeps the copy already saved until it's done.
-            if contentURL(for: article) == nil {
-                try? await savePreview(of: article, extracted, pageURL: pageURL, pictures: pictures)
+            var pending = isPDF ? [] : extracted.images.filter { !reused.names.contains($0.filename) }
+            // Start with the first image we didn't get to, so a batch of dead links can't starve later images.
+            if let next = retry?.next, let index = pending.firstIndex(where: { $0.filename == next }) {
+                pending = Array(pending[index...] + pending[..<index])
             }
-            let directory = try storage.createStagingDirectory()
-            staging = directory
-            var missing = try await saveImages(extracted.images, pictures: pictures, pageURL: pageURL, into: directory) { done in
-                let count = extracted.images.count
+            var result = try await saveImages(pending, pageURL: pageURL, into: directory, remaining: ImageSave.budget - reused.bytes) { done in
+                let count = pending.count
                 let message = "Saving image \(min(done + 1, count)) of \(count)…"
                 imageActivity = message
                 report(message, fraction: Double(done) / Double(count))
             }
-            missing = try await savingLazyImages(missing, of: extracted.images, pageURL: pageURL, into: directory) { message in
+            result = try await savingLazyImages(result, of: pending, pageURL: pageURL, into: directory) { message in
                 imageActivity = message
                 report(message)
+            }
+            try Task.checkCancellation()
+            let missing = result.missing(in: pending)
+            let saved = extracted.images.count - missing.count
+            if let earlier, article.downloadedAt != nil {
+                guard saved >= article.imageCount else { throw ReedError.incompleteRefresh }
+                // Older versions don't know the image URLs. Accept a partial refresh only
+                // if it still includes every previously saved picture, byte for byte.
+                if retry == nil, !missing.isEmpty,
+                   try await !Self.keepsImages(from: earlier.directory, in: directory) {
+                    throw ReedError.incompleteRefresh
+                }
+            }
+            let next = missing.first { result.failures[$0.filename] == .batch }?.filename
+            if retry != nil, saved == article.imageCount, next == nil {
+                // A failed retry doesn't invalidate reading position, audio or the open version.
+                article.imageFailureSummary = result.summary
+                article.imageBudgetExhausted = result.onlySizeFailures
+                article.saveState = .saved
+                save()
+                return
+            }
+            if !missing.isEmpty && !result.onlySizeFailures {
+                let plan = ImageRetry(article: extracted, next: next)
+                try await Self.write(JSONEncoder().encode(plan), to: directory.appendingPathComponent("Retry.json"))
             }
             var body = await Self.replacing(missing, in: extracted.html)
             let (descriptions, deferred) = try await describeImages(in: body, directory: directory, limit: 20,
@@ -261,7 +308,9 @@ extension Library {
             try storage.commit(staging: directory, id: article.id, version: version)
             staging = nil
             describe(article, as: extracted, at: pageURL)
-            article.imageCount = extracted.images.count - missing.count
+            article.imageCount = saved
+            article.imageFailureSummary = result.summary
+            article.imageBudgetExhausted = result.onlySizeFailures
             article.missingImageCount = missing.count
             let previous = article.contentVersion
             article.contentVersion = version
@@ -272,7 +321,7 @@ extension Library {
             if let previous { retire(previous, of: .article(article.id), heldBy: [article.id]) }
             if article.membership.isSaved {
                 reindex(article)
-                lookForSiteFeeds(of: article)
+                if retry == nil { lookForSiteFeeds(of: article) }
             }
         } catch where Task.isCancelled {
             article.saveState = .queued(failures: failures)
@@ -289,7 +338,6 @@ extension Library {
             }
             save()
         }
-        if article.membership == .discarded, !pendingDeletes.contains(article.id) { erase(article) }
     }
 
     /// How many images are fetched at once.
@@ -300,78 +348,149 @@ extension Library {
         ArticleDownloader.isArxivAbstract(pageURL) ? 128 : 40
     }
 
-    /// Writes `images` into `directory`, those in `pictures` as they are and the rest fetched a few at a time, and returns
-    /// those it couldn't. Fetching stops at the page's image limit or 64MB, and a host that doesn't answer isn't asked for the rest of its images.
-    /// `report` is told how many are done as each one is.
-    func saveImages(_ images: [ExtractedArticle.Image], pictures: [String: Data], pageURL: URL, into directory: URL,
-                    report: (Int) -> Void) async throws -> [ExtractedArticle.Image] {
+    private struct ImageRetry: Codable {
+        let article: ExtractedArticle
+        let next: String?
+    }
+
+    private struct ReusedImages {
+        var names: Set<String> = []
+        var bytes = 0
+    }
+
+    private nonisolated static func keepsImages(from saved: URL, in directory: URL) async throws -> Bool {
+        let manager = FileManager.default
+        for file in try manager.contentsOfDirectory(at: saved, includingPropertiesForKeys: nil)
+            where !["index.html", "Retry.json"].contains(file.lastPathComponent) {
+            try Task.checkCancellation()
+            let replacement = directory.appendingPathComponent(file.lastPathComponent)
+            if !manager.contentsEqual(atPath: file.path, andPath: replacement.path) { return false }
+        }
+        return true
+    }
+
+    /// Copies only files from the same extraction. The byte budget includes these files on every retry.
+    private nonisolated static func reuseImages(of article: ExtractedArticle, from saved: URL, in directory: URL) async throws -> ReusedImages {
+        let names = Set(article.images.map(\.filename))
+        var reused = ReusedImages()
+        for file in try FileManager.default.contentsOfDirectory(at: saved, includingPropertiesForKeys: [.fileSizeKey])
+            where names.contains(file.lastPathComponent) {
+            try Task.checkCancellation()
+            try FileManager.default.copyItem(at: file, to: directory.appendingPathComponent(file.lastPathComponent))
+            reused.names.insert(file.lastPathComponent)
+            reused.bytes += try file.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
+        }
+        return reused
+    }
+
+    struct ImageSave {
+        static let budget = 64 * 1024 * 1024
+        enum Failure: Hashable {
+            case batch, size, timeout, skippedHost, unsupported, network, http(Int)
+
+            var message: String {
+                switch self {
+                case .batch: "More images are waiting for the next batch."
+                case .size: "Some images would exceed the 64 MB limit for this article."
+                case .timeout: "The image server didn’t respond."
+                case .skippedHost: "Reed paused requests to an unresponsive server."
+                case .unsupported: "The response wasn’t a supported image."
+                case .network: "An image download failed."
+                case .http(let status): "The image server returned HTTP \(status)."
+                }
+            }
+        }
+
+        var remaining: Int
+        var failures: [String: Failure] = [:]
+
+        func missing(in images: [ExtractedArticle.Image]) -> [ExtractedArticle.Image] {
+            images.filter { failures[$0.filename] != nil }
+        }
+
+        var onlySizeFailures: Bool { !failures.isEmpty && failures.values.allSatisfy { $0 == .size } }
+        var summary: String? {
+            guard !failures.isEmpty else { return nil }
+            return Set(failures.values.map(\.message)).sorted().joined(separator: " ")
+        }
+    }
+
+    /// A retry works through another batch. Two consecutive connection failures pause a host,
+    /// so one slow picture doesn't prevent the others from being tried.
+    func saveImages(_ images: [ExtractedArticle.Image], pageURL: URL, into directory: URL,
+                    remaining: Int = ImageSave.budget, report: (Int) -> Void) async throws -> ImageSave {
         let limit = Self.imageLimit(for: pageURL)
-        let budget = 64 * 1024 * 1024
-        var next = 0, running = 0, done = 0, totalBytes = 0
-        var failed = Set<Int>(), unresponsive = Set<String>()
-        report(0)
-        try await withThrowingTaskGroup(of: (index: Int, result: Result<Data, Error>).self) { group in
+        var result = ImageSave(remaining: remaining)
+        var next = 0, running = 0, done = 0
+        var timeouts: [String: Int] = [:]
+        if !images.isEmpty { report(0) }
+        try await withThrowingTaskGroup(of: (index: Int, host: String, result: Result<Data, Error>).self) { group in
             while true {
                 try Task.checkCancellation()
                 while running < Self.imageFetches, next < images.count {
                     let index = next, image = images[index]
                     next += 1
-                    if let data = pictures[image.filename] {
-                        try await Self.write(data, to: directory.appendingPathComponent(image.filename))
-                        done += 1
+                    let bytes = result.remaining
+                    let url = URL(string: image.url)
+                    let host = url?.host() ?? ""
+                    if bytes <= 0 { result.failures[image.filename] = .size }
+                    else if index >= limit { result.failures[image.filename] = .batch }
+                    else if timeouts[host, default: 0] >= 2 { result.failures[image.filename] = .skippedHost }
+                    else if let url {
+                        running += 1
+                        group.addTask { [downloader] in
+                            do { return (index, host, .success(try await downloader.image(at: url, limit: bytes))) }
+                            catch is CancellationError { throw CancellationError() }
+                            catch { return (index, host, .failure(error)) }
+                        }
                         continue
-                    }
-                    guard index < limit, totalBytes < budget, let url = URL(string: image.url),
-                          !unresponsive.contains(url.host() ?? "") else {
-                        failed.insert(index)
-                        done += 1
-                        continue
-                    }
-                    running += 1
-                    group.addTask { [downloader] in
-                        do { return (index, .success(try await downloader.image(at: url))) }
-                        catch is CancellationError { throw CancellationError() }
-                        catch { return (index, .failure(error)) }
-                    }
+                    } else { result.failures[image.filename] = .unsupported }
+                    done += 1
                 }
                 guard let fetched = try await group.next() else { break }
                 running -= 1
                 done += 1
+                let name = images[fetched.index].filename
                 switch fetched.result {
-                case .success(let data) where totalBytes + data.count <= budget:
-                    try await Self.write(data, to: directory.appendingPathComponent(images[fetched.index].filename))
-                    totalBytes += data.count
+                case .success(let data):
+                    timeouts[fetched.host] = 0
+                    if data.count <= result.remaining {
+                        try await Self.write(data, to: directory.appendingPathComponent(name))
+                        result.remaining -= data.count
+                    } else { result.failures[name] = .size }
                 case .failure(let error as URLError) where [.timedOut, .cannotConnectToHost].contains(error.code):
-                    if let host = URL(string: images[fetched.index].url)?.host() { unresponsive.insert(host) }
-                    failed.insert(fetched.index)
-                default:
-                    failed.insert(fetched.index)
+                    timeouts[fetched.host, default: 0] += 1
+                    result.failures[name] = .timeout
+                case .failure(ReedError.oversizedDownload): result.failures[name] = .size
+                case .failure(ReedError.unsupportedContent): result.failures[name] = .unsupported
+                case .failure(ReedError.httpStatus(let code)): result.failures[name] = .http(code)
+                case .failure: result.failures[name] = .network
                 }
                 report(done)
             }
         }
-        return images.indices.filter(failed.contains).map { images[$0] }
+        return result
     }
 
-    /// Fetches those of `missing` the page named lazily, and that `saveImages` tried, again from wherever the page's own
-    /// scripts point them, which needn't be beside the page. Returns the images still missing.
-    func savingLazyImages(_ missing: [ExtractedArticle.Image], of images: [ExtractedArticle.Image], pageURL: URL, into directory: URL,
-                          report: (String) -> Void) async throws -> [ExtractedArticle.Image] {
-        let tried = Set(images.prefix(Self.imageLimit(for: pageURL)).map(\.filename))
-        let lazy = missing.filter { $0.lazy && tried.contains($0.filename) }
-        guard !lazy.isEmpty else { return missing }
+    /// Try lazy images at the URLs chosen by the page's scripts, within the same byte budget.
+    func savingLazyImages(_ initial: ImageSave, of images: [ExtractedArticle.Image], pageURL: URL, into directory: URL,
+                          report: (String) -> Void) async throws -> ImageSave {
+        let lazy = initial.missing(in: images).filter { $0.lazy && initial.failures[$0.filename] != .batch }
+        guard !lazy.isEmpty, initial.remaining > 0 else { return initial }
         report("Rendering \(pageURL.host() ?? "the page")…")
         let sources = (try? await renderer.lazyImageSources(at: pageURL)) ?? [:]
         try Task.checkCancellation()
         let moved = lazy.compactMap { image in
             sources[image.url].map { ExtractedArticle.Image(url: $0, filename: image.filename, alt: image.alt) }
         }
-        guard !moved.isEmpty else { return missing }
-        let failed = Set(try await saveImages(moved, pictures: [:], pageURL: pageURL, into: directory) { done in
+        guard !moved.isEmpty else { return initial }
+        let second = try await saveImages(moved, pageURL: pageURL, into: directory, remaining: initial.remaining) { done in
             report("Saving image \(min(done + 1, moved.count)) of \(moved.count)…")
-        }.map(\.filename))
-        let saved = Set(moved.map(\.filename)).subtracting(failed)
-        return missing.filter { !saved.contains($0.filename) }
+        }
+        var result = initial
+        result.remaining = second.remaining
+        for image in moved { result.failures[image.filename] = second.failures[image.filename] }
+        return result
     }
 
     /// Saves the article's text, with any pictures that came with it, as its content until the full copy replaces it.

@@ -35,8 +35,6 @@ public actor SearchIndex {
     public static let highlightStart = "\u{2}"
     public static let highlightEnd = "\u{3}"
     private static let schemaVersion = 1
-    /// At most this many matches are found, best first.
-    static let matchLimit = 200
     private let connection: Connection
     /// The search running, so cancelling it can stop it partway, and nothing else.
     private nonisolated let running = OSAllocatedUnfairLock<UUID?>(initialState: nil)
@@ -96,13 +94,14 @@ public actor SearchIndex {
         defer { running.withLock { $0 = nil } }
         return try await withTaskCancellationHandler {
             var matches: [Match] = []
-            // Ranked inside FTS5, so only the matches returned are given snippets. Weights follow the column order:
+            // Collection filters run in the library view. Cutting off the ranked results here
+            // could hide every match in Favorites or Unread. Weights follow the column order:
             // id, version, title, author, domain, body.
             do {
                 try connection.run("""
                     SELECT id, snippet(articles, 5, ?, ?, '…', 14) FROM articles
                     WHERE articles MATCH ? AND rank MATCH 'bm25(0, 0, 10, 4, 2, 1)'
-                    ORDER BY rank LIMIT \(Self.matchLimit)
+                    ORDER BY rank
                     """, [Self.highlightStart, Self.highlightEnd, expression]) { row in
                     guard let id = Connection.text(row, 0).flatMap(UUID.init(uuidString:)) else { return }
                     let snippet = Connection.text(row, 1)

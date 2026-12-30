@@ -110,7 +110,7 @@ struct DownloadsView: View {
                 .listLink(value: article.id, insets: insets)
                 .articleSwipes(article, library: library, onDelete: onDeleteArticle)
                 .contextMenu {
-                    if article.state == .failed || article.state == .partial || article.isWaitingToRetry {
+                    if article.state == .failed || (article.state == .partial && !article.imageBudgetExhausted) || article.isWaitingToRetry {
                         Button("Retry Download", systemImage: "arrow.clockwise") { library.retry(article) }
                     }
                     Button("Delete", systemImage: "trash", role: .destructive) { onDeleteArticle(article) }

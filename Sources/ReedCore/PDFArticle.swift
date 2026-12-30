@@ -17,13 +17,12 @@ private typealias PlatformFont = UIFont
 /// Figures, tables and displayed equations, which don't reflow, are cropped from the page as pictures.
 @available(macOS 26, iOS 26, *)
 enum PDFArticle {
-    /// The article, and the pictures it refers to, by file name.
-    static func extract(_ data: Data, url: URL) async throws -> (ExtractedArticle, [String: Data]) {
+    /// Writes cropped figures directly to staging so a long PDF doesn't retain every PNG in memory.
+    static func extract(_ data: Data, url: URL, into directory: URL,
+                        progress: @escaping @MainActor @Sendable (Int, Int) -> Void = { _, _ in }) async throws -> ExtractedArticle {
         let work = Task.detached(priority: .userInitiated) {
             guard let document = PDFDocument(data: data), !document.isLocked, document.pageCount > 0 else { throw ReedError.unreadablePDF }
-            let reflow = PDFReflow(document: document, url: url)
-            let article = try await reflow.article()
-            return (article, reflow.images)
+            return try await PDFReflow(document: document, url: url, directory: directory).article(progress: progress)
         }
         return try await withTaskCancellationHandler { try await work.value } onCancel: { work.cancel() }
     }
@@ -213,31 +212,35 @@ final class PDFReflow {
     private var pages: [[PDFBlock]] = []
     private var bodySize: CGFloat = 10
     private var vocabulary: Set<String> = [], hyphenated: Set<String> = []
-    private(set) var images: [String: Data] = [:]
+    private let directory: URL
+    private var images: [ExtractedArticle.Image] = []
     /// Pages are drawn at this many pixels a point to look for ink, and cropped at `cropScale`.
     private let scale: CGFloat = 2, cropScale: CGFloat = 4
     /// The most pixels drawn at once. A page's size comes from the file, so it may be absurdly large.
     private static let maxPixels: CGFloat = 50_000_000
     private var drawn: (page: Int, image: CGImage)?
-    /// The most pages reflowed. Each is laid out by Vision and may be cropped, so a whole book would hold up
-    /// every other save for minutes and fill memory with its pictures.
-    static let pageLimit = 150
 
-    init(document: PDFDocument, url: URL) {
+    init(document: PDFDocument, url: URL, directory: URL) {
         self.document = document
         self.url = url
+        self.directory = directory
     }
 
-    func article() async throws -> ExtractedArticle {
-        for index in 0..<min(document.pageCount, Self.pageLimit) {
+    func article(progress: @MainActor @Sendable (Int, Int) -> Void) async throws -> ExtractedArticle {
+        let count = document.pageCount
+        for index in 0..<count {
             try Task.checkCancellation()
+            await progress(index, count)
             pages.append(await blocks(on: index))
         }
+        try Task.checkCancellation()
         learnDocument()
         for index in pages.indices {
             try Task.checkCancellation()
-            arrange(page: index)
+            await progress(count + index, count)
+            try autoreleasepool { try arrange(page: index) }
         }
+        try Task.checkCancellation()
         return output()
     }
 
@@ -401,7 +404,7 @@ final class PDFReflow {
 
     private func learnDocument() {
         var sizes: [CGFloat: Int] = [:]
-        for line in pages.joined().flatMap(\.lines) {
+        for line in pages.joined().lazy.flatMap(\.lines) {
             sizes[line.fontSize.rounded(), default: 0] += line.text.count
             // A line's last word may be broken off; the rest show how the document spells its words.
             for word in line.text.split(separator: " ").dropLast() {
@@ -429,7 +432,7 @@ final class PDFReflow {
 
     // MARK: A page's parts
 
-    private func arrange(page index: Int) {
+    private func arrange(page index: Int) throws {
         classify(page: index)
         findDrawings(page: index)
         gatherLabels(page: index)
@@ -437,7 +440,7 @@ final class PDFReflow {
         claimForCaptions(page: index)
         mergeCode(page: index)
         for b in pages[index].indices where [.figure, .equation].contains(pages[index][b].kind) {
-            pages[index][b].image = crop(pages[index][b].rect, page: index)
+            pages[index][b].image = try crop(pages[index][b].rect, page: index)
         }
         drawn = nil
     }
@@ -488,7 +491,12 @@ final class PDFReflow {
         let kept = blocks.filter { ![.label, .furniture].contains($0.kind) }
         let content = blocks.filter { $0.kind != .furniture }
         guard !kept.isEmpty else { return }
-        let top = content.map(\.rect.maxY).max()!, bottom = content.map(\.rect.minY).min()!
+        let top = content.map(\.rect.maxY).max()!
+        // A final, uncaptioned drawing can extend below the last line of prose. Keep
+        // running footers out of the search even when there is no following paragraph.
+        let lastLine = content.map(\.rect.minY).min()!
+        let bottom = blocks.filter { $0.kind == .furniture && $0.rect.maxY <= lastLine }
+            .map(\.rect.maxY).max() ?? box(index).minY
         let left = content.map(\.rect.minX).min()!, right = content.map(\.rect.maxX).max()!
         let solid = kept.filter { $0.kind != .figure }.map { $0.rect.insetBy(dx: 1, dy: 1) }
         let labels = blocks.filter { $0.kind == .label }.map(\.rect)
@@ -758,7 +766,7 @@ final class PDFReflow {
                       width: CGFloat(maxX - minX + 1) / scale, height: CGFloat(maxY - minY + 1) / scale)
     }
 
-    private func crop(_ rect: CGRect, page index: Int) -> String? {
+    private func crop(_ rect: CGRect, page index: Int) throws -> String? {
         let region = rect.insetBy(dx: -2, dy: -2).intersection(box(index))
         guard !region.isNull, region.width > 1, region.height > 1 else { return nil }
         let data = NSMutableData()
@@ -769,7 +777,8 @@ final class PDFReflow {
         CGImageDestinationAddImage(destination, image, nil)
         guard CGImageDestinationFinalize(destination) else { return nil }
         let name = "image-\(images.count).png"
-        images[name] = data as Data
+        try data.write(to: directory.appendingPathComponent(name), options: .atomic)
+        images.append(.init(url: name, filename: name, alt: ""))
         return name
     }
 
@@ -867,9 +876,6 @@ final class PDFReflow {
         }
         flush()
         if !references.range.isEmpty && references.range.upperBound == position { html.append("</section>") }
-        if document.pageCount > pages.count {
-            html.append("<p><em>Only the first \(pages.count) of the PDF's \(document.pageCount) pages were saved.</em></p>")
-        }
         if !footnotes.isEmpty {
             html.append("<hr><section class=\"footnotes\">" + footnotes.map { "<p>\(references.html($0))</p>" }.joined() + "</section>")
         }
@@ -881,8 +887,6 @@ final class PDFReflow {
         let named = url.deletingPathExtension().lastPathComponent.removingPercentEncoding ?? url.lastPathComponent
         let created = (attributes[PDFDocumentAttribute.creationDateAttribute] as? Date).map { $0.timeIntervalSince1970 * 1000 }
         let author = (attributes[PDFDocumentAttribute.authorAttribute] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
-        let images = self.images.keys.sorted { $0.localizedStandardCompare($1) == .orderedAscending }
-            .map { ExtractedArticle.Image(url: $0, filename: $0, alt: "") }
         return ExtractedArticle(title: title ?? titled ?? named, author: author?.isEmpty == false ? author : nil, publishedAt: created,
                                 excerpt: String((excerpt ?? "").prefix(300)), html: html.joined(separator: "\n"),
                                 wordCount: words, images: images, page: PageLinks(title: title ?? named, links: []))

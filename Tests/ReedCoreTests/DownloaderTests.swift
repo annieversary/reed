@@ -22,16 +22,20 @@ import Testing
     #expect(ArticleDownloader.text(of: Data("plain".utf8), declared: "no-such-charset") == "plain")
 }
 
-@Test func searchesFindTheBestMatchesUpToTheLimit() async throws {
+@Test func searchesKeepLowerRankedMatchesForCollectionFilters() async throws {
     let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: root) }
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
     let index = try SearchIndex(url: root.appendingPathComponent("Search.sqlite"))
     let best = UUID()
     try await index.sync([SearchIndex.Entry(id: best, version: "1", title: "Otters otters otters", author: nil, domain: "example.com", content: nil)]
-        + (0..<SearchIndex.matchLimit + 20).map { SearchIndex.Entry(id: UUID(), version: "1", title: "Otter \($0)", author: nil, domain: "example.com", content: nil) })
+        + (0..<220).map { SearchIndex.Entry(id: UUID(), version: "1", title: "Otter \($0)", author: nil, domain: "example.com", content: nil) })
+    let favorite = UUID()
+    try await index.index(.init(id: favorite, version: "1", title: "A long tale about an otter living on the riverbank",
+                                author: nil, domain: "example.com", content: nil))
     let found = try await index.search("otter")
-    #expect(found.count == SearchIndex.matchLimit)
+    #expect(found.count == 222)
+    #expect(found.last?.id == favorite)
     #expect(found.first?.id == best)
 
     let cancelled = Task { try await index.search("otter") }

@@ -57,7 +57,9 @@ extension Library {
                 // What can never be saved is dropped rather than retried forever.
                 switch item {
                 case .link(let input): do { try add(input) } catch ReedError.invalidURL {}
-                case .pdf(let file, let name): do { try await add(pdfAt: file, name: name) } catch ReedError.unsupportedContent {}
+                case .pdf(let file, let name):
+                    do { try await add(pdfAt: file, name: name) }
+                    catch ReedError.unsupportedContent { throw ShareInbox.InvalidPDF(name: name) }
                 case .book(let file, let name):
                     // Said why, since it was chosen to read, then dropped like the rest.
                     do { try await add(bookAt: file, name: name) }

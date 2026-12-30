@@ -62,14 +62,46 @@ import Testing
         .init(text: "int main(int argc, char** argv) {\n    puts(\"hello\");\n    return 0;\n}", font: "Courier", size: 9, gapAfter: 10),
         .init(text: String(repeating: lorem, count: 2) + "That is all.", font: "Times-Roman", size: 10, gapAfter: 0),
     ])
-    let (article, images) = try await PDFArticle.extract(pdf, url: try #require(URL(string: "https://example.com/papers/offline.pdf")))
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let article = try await PDFArticle.extract(pdf, url: try #require(URL(string: "https://example.com/papers/offline.pdf")), into: directory)
     #expect(article.title == "Reading Papers Offline")
     #expect(article.html.contains("<h2>1 Introduction</h2>"))
     #expect(article.html.components(separatedBy: "<p>").count - 1 == 3)
     #expect(article.html.contains("<pre>int main(int argc, char** argv) {\n    puts(&quot;hello&quot;);\n    return 0;\n}</pre>"))
     #expect(article.excerpt.hasPrefix("Reading a paper laid out"))
     #expect(article.wordCount > 150)
-    #expect(images.isEmpty && article.images.isEmpty)
+    #expect(article.images.isEmpty)
+}
+
+@Test func aLongPDFIncludesTheLastPageAndItsFigures() async throws {
+    guard #available(macOS 26, iOS 26, *) else { return }
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let data = NSMutableData()
+    var page = CGRect(x: 0, y: 0, width: 240, height: 200)
+    let context = CGContext(consumer: CGDataConsumer(data: data)!, mediaBox: &page, nil)!
+    for _ in 1...150 {
+        context.beginPDFPage(nil)
+        context.endPDFPage()
+    }
+    context.beginPDFPage(nil)
+    let text = NSAttributedString(string: "The last page of the book is here.",
+                                  attributes: [.init(kCTFontAttributeName as String): CTFontCreateWithName("Times-Roman" as CFString, 10, nil)])
+    context.textPosition = CGPoint(x: 16, y: 168)
+    CTLineDraw(CTLineCreateWithAttributedString(text), context)
+    context.fillEllipse(in: CGRect(x: 40, y: 45, width: 100, height: 80))
+    context.endPDFPage()
+    context.closePDF()
+    let article = try await PDFArticle.extract(data as Data, url: directory.appendingPathComponent("Long.pdf"), into: directory)
+    #expect(article.html.contains("The last page of the book is here."))
+    #expect(!article.images.isEmpty)
+    for image in article.images {
+        let png = try Data(contentsOf: directory.appendingPathComponent(image.filename))
+        #expect(png.starts(with: [0x89, 0x50, 0x4e, 0x47]))
+    }
 }
 
 struct Paragraph {
@@ -112,12 +144,15 @@ func drawnPDF(_ paragraphs: [Paragraph]) -> Data {
     try inbox.deposit(pdfAt: file, name: "Field Notes")
     try inbox.deposit(URL(string: "https://reed.invalid/link")!)
     try inbox.deposit(pdfAt: file, name: "Field Notes again.pdf")
-    try inbox.deposit(pdfAt: text)
+    #expect(throws: ShareInbox.InvalidPDF.self) { try inbox.deposit(pdfAt: text) }
+    // A file already queued by an older share extension.
+    try Data("not a pdf".utf8).write(to: inbox.directory.appendingPathComponent("123 Notes.pdf"))
 
     let library = try Library(root: root.appendingPathComponent("Library"))
     await library.addShared(from: inbox)
-    #expect(library.errorMessage == nil)
-    #expect(try FileManager.default.contentsOfDirectory(atPath: inbox.directory.path).isEmpty)
+    #expect(library.errorMessage?.contains("Notes.pdf") == true)
+    #expect(inbox.isEmpty)
+    #expect(try Data(contentsOf: inbox.directory.appendingPathComponent("Failed/123 Notes.pdf")) == Data("not a pdf".utf8))
     #expect(library.articles.count == 2)
     let shared = try #require(library.articles.first { $0.isFile })
     #expect(shared.title == "Field Notes" && shared.domain == "PDF" && shared.sourceURL == nil)

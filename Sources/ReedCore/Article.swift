@@ -76,6 +76,9 @@ public final class Article {
     public var wordCount: Int
     public var imageCount: Int
     public var missingImageCount: Int
+    /// Why the last attempt left pictures out. Older copies have only the count.
+    public var imageFailureSummary: String?
+    public var imageBudgetExhausted: Bool = false
     public var progress: Double
     public var isRead: Bool
     // `membership`, kept as columns.
@@ -192,6 +195,7 @@ public final class Article {
 
 public enum ReedError: LocalizedError {
     case invalidURL, unsupportedContent, emptyArticle, oversizedDownload, httpStatus(Int), extractionTimeout
+    case incompleteRefresh
     case damagedArticle, noFeed, unreadableFeed, substackSignedOut, noTranscript, unavailableVideo(reason: String?)
     case unreadableBook, protectedBook
     case unreadablePDF, pdfNeedsNewerSystem
@@ -204,6 +208,7 @@ public enum ReedError: LocalizedError {
         case .oversizedDownload: "This page or image exceeds the download size limit."
         case .httpStatus(let code): "The website returned an error (HTTP \(code)). Try opening the original link."
         case .extractionTimeout: "Article extraction took too long. Please try again."
+        case .incompleteRefresh: "The new download was missing images. Reed kept the previous copy."
         case .damagedArticle: "The saved article files are missing. Retry to download them again."
         case .noFeed: "No feed was found at this address."
         case .unreadableFeed: "The feed couldn't be read."

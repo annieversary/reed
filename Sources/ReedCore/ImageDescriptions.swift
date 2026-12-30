@@ -42,11 +42,12 @@ enum ImageDescriptions {
     /// Descriptions `previous` gave the same pictures, by file name in `directory`, so refreshing doesn't describe them again.
     /// A picture is the same when its file is: names can move as an article changes.
     static func carried(_ names: [String], in directory: URL, from previous: (html: String, directory: URL)) async -> [String: String] {
+        guard !names.isEmpty else { return [:] }
         var earlier: [Data: String] = [:]
         for tag in previous.html.matches(of: ArticleHTML.imageTag()) {
             let alt = ArticleHTML.alt(of: String(tag.output))
             guard !alt.isEmpty, let name = ArticleHTML.savedImage(String(tag.output)),
-                  let data = try? Data(contentsOf: previous.directory.appendingPathComponent(name)) else { continue }
+                  let data = try? Data(contentsOf: previous.directory.appendingPathComponent(name), options: .alwaysMapped) else { continue }
             earlier[data] = ArticleText.plain(alt)
         }
         guard !earlier.isEmpty else { return [:] }

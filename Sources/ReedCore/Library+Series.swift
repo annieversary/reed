@@ -68,7 +68,7 @@ extension Library {
 
     /// The chapters of the serial the article is a chapter of, found from the links between them. `found` hears
     /// of them as they're found.
-    public func findChapters(around article: Article, found: ([Chapter]) -> Void) async throws -> ChapterSearch {
+    public func findChapters(around article: Article, continuing prior: ChapterSearch? = nil, found: ([Chapter]) -> Void) async throws -> ChapterSearch {
         guard let url = article.sourceURL else { throw ReedError.invalidURL }
         // Its own, so finding chapters doesn't wait on an article being saved.
         let extractor = ArticleExtractor()
@@ -76,7 +76,7 @@ extension Library {
             let page = try await downloader.page(at: url)
             return (page.url, try await extractor.pageLinks(html: page.html, url: page.url))
         }
-        return try await finder.chapters(around: url, found: found)
+        return try await finder.chapters(around: url, continuing: prior, found: found)
     }
 
     /// Saves the chapters not saved yet, and gathers them all into one series in the order given.
