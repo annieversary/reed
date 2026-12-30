@@ -41,6 +41,8 @@ window.reedNarration = (() => {
         return /^\[?(\d{1,3}|[*†‡§]{1,3}|↩[︎️]?)\]?$/u.test(text);
     };
     const markers = 'sup, a[href^="#"]';
+    // References and citations, which ArticleSpeech leaves out too.
+    const references = 'section[role="doc-bibliography"], span[role="doc-biblioref"]';
     const inFootnote = node => {
         for (let element = node.parentElement.closest(markers); element; element = element.parentElement?.closest(markers)) {
             if (isFootnote(element)) return true;
@@ -50,7 +52,8 @@ window.reedNarration = (() => {
     // The text nodes, formulas and pictures narration reads within `element`, in order.
     const spokenParts = element => {
         const walker = document.createTreeWalker(element, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT, {
-            acceptNode: node => node.localName === 'math' || (node.localName === 'img' && imageText(node))
+            acceptNode: node => node.nodeType === Node.ELEMENT_NODE && node.matches(references) ? NodeFilter.FILTER_REJECT
+                : node.localName === 'math' || (node.localName === 'img' && imageText(node))
                 || (node.nodeType === Node.TEXT_NODE && !node.parentElement.closest('math') && !inFootnote(node))
                 ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_SKIP
         });

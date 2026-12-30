@@ -83,6 +83,24 @@ import WebKit
     #expect(tinted as? String == "Africa|1|, then|2| and|3| 10|6| cells.")
 }
 
+@Test @MainActor func narrationTintsSentencesAroundCitations() async throws {
+    let body = """
+        <p>Flows <span role="doc-biblioref">[<a href="https://example.org/#b1">14</a>, <a href="https://example.org/#b2">27</a>]</span>, and gears. Next.</p>\
+        <section role="doc-bibliography"><h2>References</h2><ul><li>After</li></ul></section><h2>After</h2>
+        """
+    let page = try await LoadedPage(html: "<html><head></head><body><main>\(body)</main></body></html>")
+    _ = try await page.view.callAsyncJavaScript(try BundledResource.text("ReaderNarration", extension: "js") + "\nreturn true;",
+                                                contentWorld: .page)
+    let passages = ArticleSpeech.passages(title: "T", html: "<main>\(body)</main>").dropFirst().map(ArticleSpeech.sentences(in:))
+    #expect(passages == [["Flows, and gears.", "Next."], ["After"]])
+    let found = try await page.view.callAsyncJavaScript("""
+        reedNarration.setPassages(passages);
+        reedNarration.show(0, 0);
+        return [document.querySelectorAll('.reed-sentence').length > 0, ...reedNarration.elements.map(element => element?.tagName)].join();
+        """, arguments: ["passages": passages], contentWorld: .page)
+    #expect(found as? String == "true,P,H2")
+}
+
 @Test @MainActor func narrationFindsListItemsInsideLists() async throws {
     let page = try await LoadedPage(html: """
         <html><head></head><body><main><p>Intro</p><ul><li>One<ul><li>Sub</li></ul></li><li><p>Two</p></li></ul>\

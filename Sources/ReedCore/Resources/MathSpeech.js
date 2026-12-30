@@ -44,8 +44,8 @@ const tidy = speech => speech
     // Marks SRE doesn't read, like a slash through a relation with no composed form, would cling to the space before.
     .replace(/(^|\s)\p{M}+/gu, "$1")
     .replace(/\bnormal script l\b/g, "ell")
-    .replace(/\bnormal (?=\S)/g, "")
-    .replace(/\bitalic d\b/g, "d")
+    // The typeface of a letter, like the bold of a vector.
+    .replace(/\b(?:normal|bold|italic|script|calligraphic|fraktur|double struck|sans serif|monospace|oldstyle|fullwidth) (?=\S)/g, "")
     .replace(/\bthe metric of\b/g, "the norm of")
     .replace(/\braised to the down tack power\b/g, "transpose")
     .replace(/\bdown tack\b/g, "transpose")

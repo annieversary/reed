@@ -114,6 +114,44 @@ private let arxivAbstract = """
     #expect(!article.html.contains("Language"))
 }
 
+/// The paper Reed makes of an arXiv HTML rendering with `body` in its article.
+@MainActor private func arxivPaper(_ body: String) async throws -> ExtractedArticle {
+    let prose = (1...3).map { "<div class=\"ltx_para\"><p class=\"ltx_p\">Paragraph \($0) measures sprockets over many weeks, and finds the result holds for every one.</p></div>" }.joined()
+    let introduction = "<section class=\"ltx_section\"><h2 class=\"ltx_title\">1 Introduction</h2>\(prose)</section>"
+    let paper = "<html><body><article class=\"ltx_document\">\(body.replacing("INTRODUCTION", with: introduction))</article></body></html>"
+    return try await extract(arxivAbstract, url: "https://arxiv.org/abs/2401.00001") { _ in paper }
+}
+
+@Test(arguments: [
+    #"<div class="ltx_para"><p class="ltx_p"><span class="ltx_text">Abstract</span></p><p class="ltx_p">TEXT</p></div>INTRODUCTION"#,
+    #"<div class="ltx_para"><p class="ltx_p"><span class="ltx_text">Abstract.</span> TEXT</p></div>INTRODUCTION"#,
+    #"<section class="ltx_subsection"><h2 class="ltx_title"><a id="abstract">Abstract</a></h2><p class="ltx_p">TEXT</p></section>INTRODUCTION"#,
+]) @MainActor func arxivAbstractIsGivenOnceWhenThePaperDoesNotTagIt(layout: String) async throws {
+    let text = #"We show that sprockets become gears under mild conditions, quickly and quietly, once <math alttext="p"><mi>p</mi></math> is small."#
+    let html = try await arxivPaper(layout.replacing("TEXT", with: text)).html
+    #expect(html.matches(of: /become gears/).count == 1)
+    #expect(html.matches(of: /Abstract/).count == 1)
+    #expect(html.contains("1 Introduction"))
+    #expect(html.contains("Paragraph 1 measures"))
+}
+
+@Test(arguments: [#"class="ltx_bibliography""#, #"class="ltx_section""#])
+@MainActor func arxivReferencesAreShownButNotNarrated(bibliography: String) async throws {
+    let article = try await arxivPaper("""
+    INTRODUCTION<section class="ltx_section"><h2 class="ltx_title">2 Method</h2>
+    <p class="ltx_p">Flows&nbsp;<cite class="ltx_cite"><span class="ltx_text">[</span><a href="#bib.bib1">14</a>, <a href="#bib.bib2">27</a>]</cite>, gears \
+    <cite class="ltx_cite">(<a href="#bib.bib2">Two et al., 2022</a>)</cite> and the work of <cite class="ltx_cite"><a href="#bib.bib1">One (2021)</a></cite> and <cite class="ltx_cite"><a href="#bib.bib2">Two et al. [27]</a></cite> all mesh.</p></section>
+    <section \(bibliography)><h2 class="ltx_title">References</h2><section><ul><li id="bib.bib1">Ada One. Sprockets considered.</li></ul></section><p class="ltx_p">Bo Two. Gears.</p></section>
+    <section class="ltx_appendix"><h2 class="ltx_title">Appendix A</h2><p class="ltx_p">Further sprockets, measured with the same care as the ones before them.</p></section>
+    """)
+    #expect(article.html.contains("Sprockets considered."))
+    #expect(article.html.contains(">27</a>]"))
+    let passages = ArticleSpeech.passages(title: "T", html: "<main>\(article.html)</main>")
+    #expect(passages.contains("Flows, gears and the work of One (2021) and Two et al. all mesh."))
+    #expect(!passages.contains { $0.contains("References") || $0.contains("considered") || $0.contains("Bo Two. Gears") })
+    #expect(passages.suffix(2) == ["Appendix A", "Further sprockets, measured with the same care as the ones before them."])
+}
+
 @Test @MainActor func arxivPaperWithoutHTMLKeepsAuthorsAndAbstract() async throws {
     let html = arxivAbstract.replacingOccurrences(of: "id=\"latexml-download-link\"", with: "")
     let article = try await extract(html, url: "https://arxiv.org/abs/2401.00001") { _ in Issue.record("nothing to fetch"); return "" }
@@ -134,12 +172,14 @@ private let arxivAbstract = """
         "<mrow><mi>a</mi><mo>⋅</mo><msub><mi>E</mi><mi>i</mi></msub></mrow><mo>\u{200B}</mo><mrow><mo>(</mo><mi>x</mi><mo>)</mo></mrow>",
         "<mi mathvariant=\"normal\">ℓ</mi><mo>∈</mo><msup><mi>ℝ</mi><mi>n</mi></msup>",
         "<msup><mi>W</mi><mo>⊤</mo></msup><mi>x</mi>",
-        "<mn>2</mn><mo>\u{2062}</mo><mrow><mo>(</mo><mi>x</mi><mo>+</mo><mn>1</mn><mo>)</mo></mrow>"
+        "<mn>2</mn><mo>\u{2062}</mo><mrow><mo>(</mo><mi>x</mi><mo>+</mo><mn>1</mn><mo>)</mo></mrow>",
+        "<msub><mi>𝐱</mi><mn>0</mn></msub><mo>=</mo><mi>𝑨</mi><mo>+</mo><mi>𝔼</mi><mo>+</mo><mi mathvariant=\"bold\">y</mi>"
     ]
     let paragraphs = formulas.map { "<p>Sprockets turn into gears whenever <math alttext=\"f\"><mrow>\($0)</mrow></math> holds for them, quickly and quietly.</p>" }
     let article = try await extract("<html><body><article>\(paragraphs.joined())</article></body></html>", url: "https://example.org/gears")
     let labels = article.html.matches(of: #/aria-label="([^"]*)"/#).map { String($0.output.1) }
-    #expect(labels == ["a times E sub i of x", "ell is a member of R to the n", "W transpose x", "2 times open paren x plus 1 close paren"])
+    #expect(labels == ["a times E sub i of x", "ell is a member of R to the n", "W transpose x", "2 times open paren x plus 1 close paren",
+                       "x sub 0 equals A plus E plus y"])
 }
 
 @Test @MainActor func linksWithinTheArticleStayOnThePage() async throws {

@@ -75,7 +75,7 @@ const siteRules = [
             if (authors.length) {
                 content.unshift(Object.assign(doc.createElement("p"), { textContent: "Authors: " + authors.join(", ") }));
             }
-            const paper = paperURL && arxivPaperBody(resources[paperURL], paperURL);
+            const paper = paperURL && arxivPaperBody(resources[paperURL], paperURL, abstractBody);
             if (paper) content.push(heading("Paper"), paper);
             return { title, excerpt: textWithFormulas(abstractBody).trim(), content };
         }
@@ -150,11 +150,13 @@ function wikipediaArticle(html, base) {
 }
 
 // The body of an arXiv HTML rendering, without the title, authors and abstract the abstract page already gives.
-function arxivPaperBody(html, paperURL) {
+function arxivPaperBody(html, paperURL, abstract) {
     const paper = new DOMParser().parseFromString(html || "", "text/html");
     const article = paper.querySelector("article.ltx_document");
     if (!article) return null;
     article.querySelectorAll(".ltx_title_document, .ltx_authors, .ltx_abstract, .ltx_dates, .ltx_keywords").forEach(node => node.remove());
+    removeUntaggedAbstract(article, abstract);
+    markReferences(article);
     for (const object of article.querySelectorAll('object[type="image/svg+xml"][data]')) {
         object.replaceWith(Object.assign(paper.createElement("img"), { src: object.getAttribute("data"), alt: "" }));
     }
@@ -188,6 +190,59 @@ function arxivPaperBody(html, paperURL) {
     if (result?.content) body.innerHTML = result.content;
     else body.append(...article.childNodes);
     return body.textContent.trim() ? body : null;
+}
+
+// Removes the abstract from a paper LaTeXML didn't tag it in, as when the paper lays it out itself: the paragraphs ahead
+// of the first section, or in one headed "Abstract", that mostly repeat the abstract page's wording, and their heading.
+function removeUntaggedAbstract(article, abstract) {
+    const phrases = node => {
+        const copy = node.cloneNode(true);
+        copy.querySelectorAll("math").forEach(math => math.replaceWith(" "));
+        const words = copy.textContent.toLowerCase().match(/\p{L}+/gu) ?? [];
+        return words.slice(2).map((word, index) => `${words[index]} ${words[index + 1]} ${word}`);
+    };
+    const isHeading = node => /^\W*abstract\W*$/i.test(node.textContent);
+    const known = new Set(phrases(abstract));
+    const opening = Array.from(article.querySelectorAll(".ltx_p, .ltx_title")).filter(node => {
+        const section = node.closest("section");
+        const heading = section?.querySelector(".ltx_title");
+        return !section || (heading && isHeading(heading));
+    });
+    const repeated = opening.filter(node => {
+        const own = phrases(node);
+        return own.length && own.filter(phrase => known.has(phrase)).length > own.length / 2;
+    });
+    if (repeated.length) [...repeated, ...opening.filter(isHeading)].forEach(node => node.remove());
+}
+
+// Marks what narration leaves out: the list of references, and citations in brackets of their own, like "[3, 14]" or
+// "(Hu et al., 2022)". One that's part of its sentence, like "Hu et al. (2022)", is read, but not the number in "Hu et al. [3]".
+function markReferences(article) {
+    const doc = article.ownerDocument;
+    const isListing = section => /^[\d.\s]*(references|bibliography)\W*$/i.test(section.querySelector(".ltx_title")?.textContent ?? "");
+    for (const section of article.querySelectorAll("section")) {
+        if (!section.matches(".ltx_bibliography") && !isListing(section)) continue;
+        // Narration finds the end of the list by its closing tag, so no other section can close inside it.
+        section.querySelectorAll("section").forEach(inner => inner.replaceWith(...inner.childNodes));
+        section.setAttribute("role", "doc-bibliography");
+    }
+    const citation = (...nodes) => {
+        const span = doc.createElement("span");
+        span.setAttribute("role", "doc-biblioref");
+        span.append(...nodes);
+        return span;
+    };
+    for (const cite of article.querySelectorAll("cite")) {
+        if (/^\s*(\[[\s\S]*\]|\([\s\S]*\))\s*$/.test(cite.textContent)) {
+            cite.querySelectorAll("span").forEach(span => span.replaceWith(...span.childNodes));
+            cite.replaceWith(citation(...cite.childNodes));
+            continue;
+        }
+        for (const link of cite.querySelectorAll("a")) {
+            const number = link.lastChild?.nodeType === Node.TEXT_NODE && link.lastChild.data.match(/\[\d{1,3}\]\s*$/);
+            if (number) link.append(citation(link.lastChild.splitText(number.index)));
+        }
+    }
 }
 
 function applySiteRule(doc, url, resources) {
