@@ -127,11 +127,15 @@ public actor ArticleDownloader {
         return name.lowercased().hasPrefix("utf-16") ? "utf-8" : name
     }
 
+    static func isArxivAbstract(_ url: URL) -> Bool {
+        guard let host = url.host(), host == "arxiv.org" || host.hasSuffix(".arxiv.org") else { return false }
+        return url.path().hasPrefix("/abs/")
+    }
+
     /// The PDF of an arXiv paper saved from its abstract page without the paper itself, because arXiv has no
     /// HTML rendering of it or couldn't make one.
     static func arxivPDF(for url: URL, extracted html: String) -> URL? {
-        guard let host = url.host(), host == "arxiv.org" || host.hasSuffix(".arxiv.org"),
-              url.path().hasPrefix("/abs/"), !html.contains("<h2>Paper</h2>") else { return nil }
+        guard isArxivAbstract(url), !html.contains("<h2>Paper</h2>") else { return nil }
         return URL(string: "https://arxiv.org/pdf/" + url.path().dropFirst("/abs/".count))
     }
 

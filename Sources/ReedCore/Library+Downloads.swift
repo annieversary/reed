@@ -239,7 +239,7 @@ extension Library {
             }
             let directory = try storage.createStagingDirectory()
             staging = directory
-            var missing = try await saveImages(extracted.images, pictures: pictures, into: directory) { done in
+            var missing = try await saveImages(extracted.images, pictures: pictures, pageURL: pageURL, into: directory) { done in
                 let count = extracted.images.count
                 let message = "Saving image \(min(done + 1, count)) of \(count)…"
                 imageActivity = message
@@ -295,11 +295,17 @@ extension Library {
     /// How many images are fetched at once.
     static let imageFetches = 4
 
+    /// arXiv often serves each panel of a figure as a separate file, including those in long appendices.
+    static func imageLimit(for pageURL: URL) -> Int {
+        ArticleDownloader.isArxivAbstract(pageURL) ? 128 : 40
+    }
+
     /// Writes `images` into `directory`, those in `pictures` as they are and the rest fetched a few at a time, and returns
-    /// those it couldn't. Fetching stops at 40 images or 64MB, and a host that doesn't answer isn't asked for the rest of its images.
+    /// those it couldn't. Fetching stops at the page's image limit or 64MB, and a host that doesn't answer isn't asked for the rest of its images.
     /// `report` is told how many are done as each one is.
-    func saveImages(_ images: [ExtractedArticle.Image], pictures: [String: Data], into directory: URL,
+    func saveImages(_ images: [ExtractedArticle.Image], pictures: [String: Data], pageURL: URL, into directory: URL,
                     report: (Int) -> Void) async throws -> [ExtractedArticle.Image] {
+        let limit = Self.imageLimit(for: pageURL)
         let budget = 64 * 1024 * 1024
         var next = 0, running = 0, done = 0, totalBytes = 0
         var failed = Set<Int>(), unresponsive = Set<String>()
@@ -315,7 +321,7 @@ extension Library {
                         done += 1
                         continue
                     }
-                    guard index < 40, totalBytes < budget, let url = URL(string: image.url),
+                    guard index < limit, totalBytes < budget, let url = URL(string: image.url),
                           !unresponsive.contains(url.host() ?? "") else {
                         failed.insert(index)
                         done += 1
@@ -351,7 +357,7 @@ extension Library {
     /// scripts point them, which needn't be beside the page. Returns the images still missing.
     func savingLazyImages(_ missing: [ExtractedArticle.Image], of images: [ExtractedArticle.Image], pageURL: URL, into directory: URL,
                           report: (String) -> Void) async throws -> [ExtractedArticle.Image] {
-        let tried = Set(images.prefix(40).map(\.filename))
+        let tried = Set(images.prefix(Self.imageLimit(for: pageURL)).map(\.filename))
         let lazy = missing.filter { $0.lazy && tried.contains($0.filename) }
         guard !lazy.isEmpty else { return missing }
         report("Rendering \(pageURL.host() ?? "the page")…")
@@ -361,7 +367,7 @@ extension Library {
             sources[image.url].map { ExtractedArticle.Image(url: $0, filename: image.filename, alt: image.alt) }
         }
         guard !moved.isEmpty else { return missing }
-        let failed = Set(try await saveImages(moved, pictures: [:], into: directory) { done in
+        let failed = Set(try await saveImages(moved, pictures: [:], pageURL: pageURL, into: directory) { done in
             report("Saving image \(min(done + 1, moved.count)) of \(moved.count)…")
         }.map(\.filename))
         let saved = Set(moved.map(\.filename)).subtracting(failed)

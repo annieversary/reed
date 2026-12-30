@@ -82,11 +82,31 @@ private final class StubServer: URLProtocol {
         ExtractedArticle.Image(url: "https://\(index.isMultiple(of: 3) ? "good" : "slow").test/\(index).png", filename: "\(index).png", alt: "")
     }
     let directory = try library.storage.createStagingDirectory()
-    let missing = try await library.saveImages(images, pictures: [:], into: directory) { _ in }
+    let page = try #require(URL(string: "https://good.test/story"))
+    let missing = try await library.saveImages(images, pictures: [:], pageURL: page, into: directory) { _ in }
     #expect(missing.map(\.filename) == images.filter { $0.url.contains("slow") }.map(\.filename))
     #expect(ImageServer.slowRequests.withLock { $0 } <= Library.imageFetches)
     for index in stride(from: 0, to: 12, by: 3) {
         #expect(FileManager.default.fileExists(atPath: directory.appendingPathComponent("\(index).png").path))
+    }
+}
+
+@MainActor @Test func arxivPapersCanSaveFiguresPastTheUsualImageLimit() async throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let configuration = URLSessionConfiguration.ephemeral
+    configuration.protocolClasses = [ImageServer.self]
+    let library = try Library(root: root, downloader: ArticleDownloader(session: URLSession(configuration: configuration)))
+    let images = (0..<47).map { index in
+        ExtractedArticle.Image(url: "https://good.test/\(index).png", filename: "\(index).png", alt: "")
+    }
+    for (address, count) in [("https://arxiv.org/abs/2511.08544", 47), ("https://good.test/abs/story", 40)] {
+        let page = try #require(URL(string: address))
+        let directory = try library.storage.createStagingDirectory()
+        let missing = try await library.saveImages(images, pictures: [:], pageURL: page, into: directory) { _ in }
+        #expect(missing.map(\.filename) == images.dropFirst(count).map(\.filename))
+        let files = try FileManager.default.contentsOfDirectory(atPath: directory.path)
+        #expect(Set(files) == Set(images.prefix(count).map(\.filename)))
     }
 }
 
